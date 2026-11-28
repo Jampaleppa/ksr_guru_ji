@@ -40,9 +40,12 @@ if (isset($_GET['ajax'])) {
             $search = $_GET['search'] ?? '';
             $raw_products = getProducts($cat, $search);
             foreach ($raw_products as &$rp) {
-                // DB column is 'image' (singular); expose as 'images' for JS compatibility
+                // Ensure both normalized primary string ('images') and multi-image array ('gallery')
                 $rawImg = $rp['image'] ?? $rp['images'] ?? '';
                 $rp['images'] = !empty($rawImg) ? normalizeImagePath($rawImg) : '';
+                if (empty($rp['gallery']) || !is_array($rp['gallery'])) {
+                    $rp['gallery'] = !empty($rp['images']) ? [$rp['images']] : [];
+                }
             }
             unset($rp);
             echo json_encode($raw_products, JSON_UNESCAPED_UNICODE);
@@ -179,8 +182,9 @@ $cartTotal = array_sum(array_map(function ($i) {
 $isLoggedIn = isset($_SESSION['user_id']);
 $userName = $isLoggedIn ? ($_SESSION['user_name'] ?? '') : '';
 
-// For Best Sellers, we'll just pick first 8 products
-$bestSellers = array_slice($products, 0, 8);
+// Prioritize featured items (including B2B & daily essentials) for Best Sellers strip
+$featuredFirst = array_values(array_filter($products, fn($p) => !empty($p['is_featured'])));
+$bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, $products), 0, 8) : array_slice($products, 0, 8);
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -233,6 +237,7 @@ $bestSellers = array_slice($products, 0, 8);
     <link rel="stylesheet" href="/mobile-app.css?v=3.0" />
     <!-- Lottie Web Player (self-hosted, ships source maps) -->
     <script src="vendor/lottie-player/lottie-player.js"></script>
+    <script src="/categories/gallery.js?v=1.0"></script>
 </head>
 
 
@@ -471,16 +476,13 @@ $bestSellers = array_slice($products, 0, 8);
                 <div class="best-sellers-grid">
                     <?php foreach ($bestSellers as $p):
                         $imgPath = !empty($p['image']) ? normalizeImagePath($p['image']) : '';
+                        $galJson = htmlspecialchars(json_encode($p['gallery'] ?? ($imgPath ? [$imgPath] : []), JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8');
                     ?>
-                        <div class="best-card fade-up" onclick="openQuickView('<?php echo htmlspecialchars(addslashes($p['name']), ENT_QUOTES, 'UTF-8'); ?>', '₹<?php echo number_format($p['price'], 2); ?>', '<?php echo htmlspecialchars($p['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>', '<?php echo htmlspecialchars($imgPath, ENT_QUOTES, 'UTF-8'); ?>', '<?php echo $p['id']; ?>')">
+                        <div class="best-card fade-up" data-id="<?php echo $p['id']; ?>" data-gallery="<?php echo $galJson; ?>" onclick="openQuickView('<?php echo htmlspecialchars(addslashes($p['name']), ENT_QUOTES, 'UTF-8'); ?>', '₹<?php echo number_format($p['price'], 2); ?>', '<?php echo htmlspecialchars($p['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>', '<?php echo htmlspecialchars($imgPath, ENT_QUOTES, 'UTF-8'); ?>', '<?php echo $p['id']; ?>')">
                             <button class="wishlist-btn" onclick="toggleWishlist(this, event)"><i class="far fa-heart"></i></button>
                             <span class="badge">⭐ Best Seller</span>
                             <div class="product-img">
-                                <?php if (!empty($imgPath)): ?>
-                                    <img src="<?php echo htmlspecialchars($imgPath, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($p['name'], ENT_QUOTES, 'UTF-8'); ?>" onerror="this.outerHTML='<i class=\'fas <?php echo htmlspecialchars($p['icon'] ?? "fa-box", ENT_QUOTES, "UTF-8"); ?>\'></i>'" />
-                                <?php else: ?>
-                                    <i class="fas <?php echo htmlspecialchars($p['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>"></i>
-                                <?php endif; ?>
+                                <?php echo ksrRenderIndexMediaHtml($p); ?>
                             </div>
                             <div class="product-name"><?php echo htmlspecialchars($p['name'], ENT_QUOTES, 'UTF-8'); ?></div>
                             <div class="product-category"><?php echo htmlspecialchars($p['category_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?></div>
@@ -595,11 +597,7 @@ $bestSellers = array_slice($products, 0, 8);
             ?>
                 <div class="product-main" id="aiMainProduct">
                     <div class="product-main-image">
-                        <?php if (!empty($featuredImg)): ?>
-                            <img src="<?php echo htmlspecialchars($featuredImg, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($featured['name'], ENT_QUOTES, 'UTF-8'); ?>" onerror="this.outerHTML='<?php echo htmlspecialchars($featured['emoji'] ?? '📦', ENT_QUOTES, 'UTF-8'); ?>'" style="max-width:100%; max-height:100%; object-fit:contain; border-radius:12px;" />
-                        <?php else: ?>
-                            <?php echo htmlspecialchars($featured['emoji'] ?? '📦', ENT_QUOTES, 'UTF-8'); ?>
-                        <?php endif; ?>
+                        <?php echo ksrRenderIndexMediaHtml($featured); ?>
                     </div>
                     <div class="product-main-details">
                         <div class="product-main-category">
@@ -624,8 +622,9 @@ $bestSellers = array_slice($products, 0, 8);
                 $recs = getRecommendations($featured['id'] ?? 0, 4);
                 foreach ($recs as $rec):
                     $recImg = !empty($rec['image']) ? normalizeImagePath($rec['image']) : '';
+                    $recGal = htmlspecialchars(json_encode($rec['gallery'] ?? ($recImg ? [$recImg] : []), JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8');
                 ?>
-                    <div class="rec-card" data-id="<?php echo $rec['id']; ?>" onclick="openQuickView('<?php echo htmlspecialchars(addslashes($rec['name']), ENT_QUOTES, 'UTF-8'); ?>', '₹<?php echo number_format($rec['price'], 2); ?>', '<?php echo htmlspecialchars($rec['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>', '<?php echo htmlspecialchars($recImg, ENT_QUOTES, 'UTF-8'); ?>', '<?php echo $rec['id']; ?>')" style="cursor:pointer;">
+                    <div class="rec-card" data-id="<?php echo $rec['id']; ?>" data-gallery="<?php echo $recGal; ?>" onclick="openQuickView('<?php echo htmlspecialchars(addslashes($rec['name']), ENT_QUOTES, 'UTF-8'); ?>', '₹<?php echo number_format($rec['price'], 2); ?>', '<?php echo htmlspecialchars($rec['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>', '<?php echo htmlspecialchars($recImg, ENT_QUOTES, 'UTF-8'); ?>', '<?php echo $rec['id']; ?>')" style="cursor:pointer;">
                         <div class="rec-emoji">
                             <?php if (!empty($recImg)): ?>
                                 <img src="<?php echo htmlspecialchars($recImg, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($rec['name'], ENT_QUOTES, 'UTF-8'); ?>" onerror="this.outerHTML='<?php echo htmlspecialchars($rec['emoji'] ?? '📦', ENT_QUOTES, 'UTF-8'); ?>'" style="max-width:100%; max-height:100%; object-fit:contain; border-radius:8px;" />
@@ -807,19 +806,17 @@ $bestSellers = array_slice($products, 0, 8);
                 <?php foreach ($products as $p): ?>
                     <?php
                     $imgPath = !empty($p['image']) ? normalizeImagePath($p['image']) : '';
+                    $galJson = htmlspecialchars(json_encode($p['gallery'] ?? ($imgPath ? [$imgPath] : []), JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8');
                     ?>
                     <div class="product-card fade-up"
                         data-price="<?php echo (float)$p['price']; ?>"
                         data-name="<?php echo htmlspecialchars($p['name'], ENT_QUOTES, 'UTF-8'); ?>"
                         data-id="<?php echo $p['id']; ?>"
+                        data-gallery="<?php echo $galJson; ?>"
                         onclick="openQuickView('<?php echo htmlspecialchars(addslashes($p['name']), ENT_QUOTES, 'UTF-8'); ?>', '₹<?php echo number_format($p['price'], 2); ?>', '<?php echo htmlspecialchars($p['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>', '<?php echo htmlspecialchars($imgPath, ENT_QUOTES, 'UTF-8'); ?>', '<?php echo $p['id']; ?>')">
                         <button class="wishlist-btn" onclick="toggleWishlist(this, event)"><i class="far fa-heart"></i></button>
                         <div class="product-img">
-                            <?php if (!empty($imgPath)): ?>
-                                <img src="<?php echo htmlspecialchars($imgPath, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($p['name'], ENT_QUOTES, 'UTF-8'); ?>" onerror="this.outerHTML='<i class=\'fas <?php echo htmlspecialchars($p['icon'] ?? "fa-box", ENT_QUOTES, "UTF-8"); ?>\'></i>'" />
-                            <?php else: ?>
-                                <i class="fas <?php echo htmlspecialchars($p['icon'] ?? 'fa-box', ENT_QUOTES, 'UTF-8'); ?>"></i>
-                            <?php endif; ?>
+                            <?php echo ksrRenderIndexMediaHtml($p); ?>
                         </div>
                         <div class="product-name">
                             <span><?php echo htmlspecialchars($p['name'], ENT_QUOTES, 'UTF-8'); ?></span>
@@ -1030,7 +1027,7 @@ $bestSellers = array_slice($products, 0, 8);
     <div class="quick-view-modal" id="quickViewModal">
         <div class="quick-view-content">
             <button class="close-modal" id="closeQuickView">&times;</button>
-            <div id="quickViewImg" style="font-size: 6rem; background: var(--color-primary-light); border-radius: 12px; height: 180px; display: flex; align-items:center; justify-content:center; color: var(--color-primary); margin-bottom: 20px;">
+            <div id="quickViewImg" style="font-size: 6rem; background: var(--color-primary-light); border-radius: 12px; min-height: 180px; height: auto; padding: 10px; display: flex; align-items:center; justify-content:center; color: var(--color-primary); margin-bottom: 20px;">
                 <i class="fas fa-box"></i>
             </div>
             <h3 id="quickViewName">Product Name</h3>
@@ -1304,15 +1301,26 @@ $bestSellers = array_slice($products, 0, 8);
                         let html = '';
                         data.forEach(p => {
                             const imgPath = p.images || '';
+                            const galArr = Array.isArray(p.gallery) && p.gallery.length ? p.gallery : (imgPath ? [imgPath] : []);
                             let imgHtml = '';
-                            if (imgPath) {
+                            if (typeof window.ksrGalleryMediaHtml === 'function' && galArr.length > 0) {
+                                imgHtml = window.ksrGalleryMediaHtml({
+                                    name: p.name,
+                                    images: galArr
+                                }, {
+                                    alt: p.name,
+                                    emoji: '🛒',
+                                    onError: `this.outerHTML='<i class=\\'fas ${p.icon || 'fa-box'}\\'></i>'`
+                                });
+                            } else if (imgPath) {
                                 imgHtml = `<img src="${imgPath}" alt="${p.name.replace(/"/g, '&quot;')}" onerror="this.outerHTML='<i class=\\'fas ${p.icon || 'fa-box'}\\'></i>'" />`;
                             } else {
                                 imgHtml = `<i class="fas ${p.icon || 'fa-box'}"></i>`;
                             }
                             const nameEsc = p.name.replace(/'/g, "\\'");
                             const imgPathEsc = imgPath.replace(/'/g, "\\'");
-                            html += `<div class="product-card fade-up" onclick="openQuickView('${nameEsc}', '₹${parseFloat(p.price).toFixed(2)}', '${p.icon || 'fa-box'}', '${imgPathEsc}', '${p.id}')">
+                            const galAttr = JSON.stringify(galArr).replace(/"/g, '&quot;');
+                            html += `<div class="product-card fade-up" data-id="${p.id}" data-price="${parseFloat(p.price)}" data-name="${p.name.replace(/"/g, '&quot;')}" data-gallery="${galAttr}" onclick="openQuickView('${nameEsc}', '₹${parseFloat(p.price).toFixed(2)}', '${p.icon || 'fa-box'}', '${imgPathEsc}', '${p.id}')">
                                     <button class="wishlist-btn" onclick="toggleWishlist(this, event)"><i class="far fa-heart"></i></button>
                                     <div class="product-img">${imgHtml}</div>
                                     <div class="product-name">
@@ -1587,8 +1595,24 @@ $bestSellers = array_slice($products, 0, 8);
                     if (!qvModal) return;
                     qvName.innerText = name;
                     qvPrice.innerText = price;
-                    if (imageUrl) {
-                        qvImg.innerHTML = `<img src="${imageUrl}" alt="${name}" onerror="this.outerHTML='<i class=\\'fas ${icon}\\'></i>'" style="max-width:100%; max-height:100%; object-fit:contain; border-radius:8px;" />`;
+                    let galleryList = [];
+                    if (productId) {
+                        const cardEl = document.querySelector('[data-id="' + String(productId).replace(/"/g, '') + '"][data-gallery]');
+                        if (cardEl) {
+                            try {
+                                const parsed = JSON.parse(cardEl.getAttribute('data-gallery') || '[]');
+                                if (Array.isArray(parsed) && parsed.length) galleryList = parsed;
+                            } catch (_) {}
+                        }
+                    }
+                    if (!galleryList.length && imageUrl) {
+                        galleryList = [imageUrl];
+                    }
+                    if (typeof window.ksrGalleryMediaHtml === 'function' && galleryList.length > 1) {
+                        qvImg.innerHTML = window.ksrGalleryMediaHtml({ name: name, images: galleryList }, { alt: name });
+                    } else if (imageUrl) {
+                        const escAlt = String(name || '').replace(/"/g, '&quot;');
+                        qvImg.innerHTML = `<img src="${imageUrl}" alt="${escAlt}" onerror="this.outerHTML='<i class=\\'fas ${icon}\\'></i>'" style="max-width:100%; max-height:180px; object-fit:contain; border-radius:8px;" />`;
                     } else {
                         qvImg.innerHTML = `<i class="fas ${icon}"></i>`;
                     }

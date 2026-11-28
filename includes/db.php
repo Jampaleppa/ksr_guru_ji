@@ -1313,42 +1313,74 @@ if (!function_exists('_bootstrapSQLiteSchema')) {
         }
 
         // Seed sample products (20 essential grocery items) so admin/pricing.php
-        // shows real data on a fresh SQLite DB. Only runs when products table is empty.
+        // shows real data on a fresh SQLite DB, plus B2B Stationery/Paper/Lamination/Ink/Band items
+        // and backfill missing product images on existing DBs.
         try {
-            $prodCount = (int)$pdo->query("SELECT COUNT(*) FROM products")->fetchColumn();
-            if ($prodCount === 0) {
+            $needSeedOrBackfill = (int)$pdo->query("SELECT COUNT(*) FROM products")->fetchColumn() === 0
+                || (int)$pdo->query("SELECT COUNT(*) FROM products WHERE COALESCE(TRIM(image),'') = ''")->fetchColumn() > 0
+                || (int)$pdo->query("SELECT COUNT(*) FROM products WHERE name = 'JK Copier A4 Paper (500 Sheets)'")->fetchColumn() === 0;
+
+            if ($needSeedOrBackfill) {
                 $sampleProducts = [
-                    // [name, kn_name, category_id, category, market_price, unit, description]
-                    ['Tomato',           'ಟಮಾಟೊ',        'vegetables-fruits', 'Vegetables',   25.00, '500g', 'Fresh farm tomatoes'],
-                    ['Onion',            'ಈರುಳ್ಳಿ',       'vegetables-fruits', 'Vegetables',   30.00, '1kg',  'Premium quality onions'],
-                    ['Potato',           'ಆಲೂಗಡ್ಡೆ',      'vegetables-fruits', 'Vegetables',   22.00, '1kg',  'Fresh potatoes'],
-                    ['Carrot',           'ಗಜ್ಜರಿ',        'vegetables-fruits', 'Vegetables',   35.00, '500g', 'Fresh carrots'],
-                    ['Basmati Rice',     'ಬಾಸ್ಮತಿ ಅಕ್ಕಿ', 'grains-cereals',   'Grains',       65.00, '1kg',  'Premium basmati rice'],
-                    ['Toor Dal',         'ತೊಗರಿ ಬೇಳೆ',    'pules-lentils',    'Pulses',       90.00, '500g', 'Toor dal split'],
-                    ['Sunflower Oil',    'ಸೂರ್ಯಕಾಂತಿ ಎಣ್ಣೆ', 'cooking-oil',    'Oils',        110.00, '1L',   'Refined sunflower oil'],
-                    ['Full Cream Milk',  'ಹಾಲು',          'dairy',            'Dairy',         28.00, '500ml', 'Fresh full cream milk'],
-                    ['Curd',             'ಮೊಸರು',          'dairy',            'Dairy',         22.00, '400g', 'Fresh set curd'],
-                    ['Whole Wheat Bread', 'ಗೋಧಿ ಬ್ರೆಡ್',   'bakery',           'Bakery',        47.00, '400g', 'Whole wheat sliced bread'],
-                    ['Biscuits - Marie', 'ಮೇರಿ ಬಿಸ್ಕಿಟ್', 'snacks',          'Snacks',        22.00, '200g', 'Marie biscuits pack'],
-                    ['Maggi Noodles',    'ಮ್ಯಾಗಿ',         'ready-to-eat',    'Ready-to-Eat',  13.00, '70g',  '2-minute noodles'],
-                    ['Coconut Oil',      'ತೆಂಗಿನ ಎಣ್ಣೆ',  'cooking-oil',     'Oils',         120.00, '500ml', 'Pure coconut oil'],
-                    ['Red Chilli Powder', 'ಕೆಂಪು ಮೆಣಸಿನ ಪುಡಿ', 'spices-masalas', 'Spices',       55.00, '200g', 'Hot red chilli powder'],
-                    ['Turmeric Powder',  'ಅರಿಶಿನ ಪುಡಿ',   'spices-masalas',  'Spices',        32.00, '100g', 'Pure turmeric powder'],
-                    ['Salt',             'ಉಪ್ಪು',          'spices-masalas',  'Spices',        18.00, '1kg',  'Iodized table salt'],
-                    ['Surf Excel',       'ಸರ್ಫ್ ಎಕ್ಸೆಲ್', 'laundry',         'Laundry',       48.00, '500g', 'Surf Excel washing powder'],
-                    ['Vim Bar',          'ವಿಮ್ ಬಾರ್',      'dishwash',        'Dishwash',      22.00, '300g', 'Vim dishwash bar'],
-                    ['Colgate Paste',    'ಕೋಲ್ಗೇಟ್',       'bath-body',       'Bath & Body',   75.00, '200g', 'Colgate total toothpaste'],
-                    ['Lifebuoy Soap',    'ಲೈಫ್‌ಬಾಯ್',      'bath-body',       'Bath & Body',   28.00, '100g', 'Lifebuoy soap bar'],
-                ];
-                $ins = $pdo->prepare(
-                    "INSERT OR IGNORE INTO products
-                        (name, kn_name, category_id, category, price, market_price, unit, description, stock, status)
-                     VALUES (?,?,?,?,?,?,?,?,50,1)"
-                );
+                // [name, kn_name, category_id, category, market_price, unit, description, image, is_featured]
+                ['Tomato',           'ಟಮಾಟೊ',        'vegetables-fruits', 'Vegetables',   25.00, '500g', 'Fresh farm tomatoes',                  'images/Tomato.jpg', 1],
+                ['Onion',            'ಈರುಳ್ಳಿ',       'vegetables-fruits', 'Vegetables',   30.00, '1kg',  'Premium quality onions',               'images/Onion.jpg', 1],
+                ['Potato',           'ಆಲೂಗಡ್ಡೆ',      'vegetables-fruits', 'Vegetables',   22.00, '1kg',  'Fresh potatoes',                       'images/Potato.jpg', 1],
+                ['Carrot',           'ಗಜ್ಜರಿ',        'vegetables-fruits', 'Vegetables',   35.00, '500g', 'Fresh carrots',                        'images/Carrot.jpg', 0],
+                ['Basmati Rice',     'ಬಾಸ್ಮತಿ ಅಕ್ಕಿ', 'grains-cereals',   'Grains',       65.00, '1kg',  'Premium basmati rice',                 'images/India Gate Basmati Rice Classic.jpg', 1],
+                ['Toor Dal',         'ತೊಗರಿ ಬೇಳೆ',    'pules-lentils',    'Pulses',       90.00, '500g', 'Toor dal split',                       'images/Toor Dal.jpg', 0],
+                ['Sunflower Oil',    'ಸೂರ್ಯಕಾಂತಿ ಎಣ್ಣೆ', 'cooking-oil',    'Oils',        110.00, '1L',   'Refined sunflower oil',                'images/Sunflower oil.jpg', 0],
+                ['Full Cream Milk',  'ಹಾಲು',          'dairy',            'Dairy',         28.00, '500ml', 'Fresh full cream milk',               'images/Amul Gold Full Cream Milk.jpg', 1],
+                ['Curd',             'ಮೊಸರು',          'dairy',            'Dairy',         22.00, '400g', 'Fresh set curd',                       'images/Curd (yogurt).jpg', 0],
+                ['Whole Wheat Bread', 'ಗೋಧಿ ಬ್ರೆಡ್',   'bakery',           'Bakery',        47.00, '400g', 'Whole wheat sliced bread',             'images/Whole Wheat Bread.jpg', 0],
+                ['Biscuits - Marie', 'ಮೇರಿ ಬಿಸ್ಕಿಟ್', 'snacks',          'Snacks',        22.00, '200g', 'Marie biscuits pack',                  'images/Biscuits.jpg', 0],
+                ['Maggi Noodles',    'ಮ್ಯಾಗಿ',         'ready-to-eat',    'Ready-to-Eat',  13.00, '70g',  '2-minute noodles',                     'images/Maggi Masala Noodles.jpg', 0],
+                ['Coconut Oil',      'ತೆಂಗಿನ ಎಣ್ಣೆ',  'cooking-oil',     'Oils',         120.00, '500ml', 'Pure coconut oil',                    'images/Cold Pressed Coconut Oil.jpg', 0],
+                ['Red Chilli Powder', 'ಕೆಂಪು ಮೆಣಸಿನ ಪುಡಿ', 'spices-masalas', 'Spices',       55.00, '200g', 'Hot red chilli powder',               'images/Red chili powder.jpg', 0],
+                ['Turmeric Powder',  'ಅರಿಶಿನ ಪುಡಿ',   'spices-masalas',  'Spices',        32.00, '100g', 'Pure turmeric powder',                 'images/Turmeric Powder.jpg', 0],
+                ['Salt',             'ಉಪ್ಪು',          'spices-masalas',  'Spices',        18.00, '1kg',  'Iodized table salt',                   'images/Salt.jpg', 0],
+                ['Surf Excel',       'ಸರ್ಫ್ ಎಕ್ಸೆಲ್', 'laundry',         'Laundry',       48.00, '500g', 'Surf Excel washing powder',            'images/Laundry Detergent 300.jpg', 0],
+                ['Vim Bar',          'ವಿಮ್ ಬಾರ್',      'dishwash',        'Dishwash',      22.00, '300g', 'Vim dishwash bar',                     'images/Dishwash Bar 10.jpg', 0],
+                ['Colgate Paste',    'ಕೋಲ್ಗೇಟ್',       'bath-body',       'Bath & Body',   75.00, '200g', 'Colgate total toothpaste',             'images/Colgate Strong Teeth Toothpaste 90.jpg', 0],
+                ['Lifebuoy Soap',    'ಲೈಫ್‌ಬಾಯ್',      'bath-body',       'Bath & Body',   28.00, '100g', 'Lifebuoy soap bar',                    'images/Lifebuoy Total Soap 40.jpg', 0],
+                // B2B Paper, Lamination, Ink & Band Paper items
+                ['JK Copier A4 Paper (500 Sheets)',       'JK ಕಾಪಿ A4 ಪೇಪರ್',          'paper-products', 'B2B Stationery', 295.00, '500 sheets', 'JK Copier 75 GSM A4 bright white copier paper ream', 'images/JK Copier A4 Paper 500 Sheets 75 GSM 285-350.jpg', 1],
+                ['Trident Spectra A4 Copier Paper Ream',  'ಟ್ರೈಡೆಂಟ್ A4 ಪೇಪರ್',         'paper-products', 'B2B Stationery', 260.00, '500 sheets', 'Trident Spectra 75 GSM A4 copier paper ream',        'images/Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg', 0],
+                ['A4 Lamination Pouches (100 pcs)',       'A4 ಲ್ಯಾಮಿನೇಷನ್ ಪೌಚ್',        'stationery',     'B2B Lamination', 180.00, '100 pcs',    'A4 glossy thermal lamination sheets 125 micron',     'images/Laminating Sheet.jpg', 1],
+                ['Heavy Duty A4 Laminating Machine',      'ಲ್ಯಾಮಿನೇಟಿಂಗ್ ಮೆಷಿನ್',       'stationery',     'B2B Lamination', 1790.00,'1 unit',     'A4 document & ID card hot/cold laminating machine',  'images/Laminating Machine.jpg', 0],
+                ['Silver Laminated Paper Plates (B2B)',   'ಸಿಲ್ವರ್ ಲ್ಯಾಮಿನೇಟೆಡ್ ಪ್ಲೇಟ್', 'paper-products', 'B2B Lamination', 200.00, '100 pcs',    'Silver laminated heavy-duty catering plates',        'images/Silver Laminated Paper Plates 200.jpg', 0],
+                ['Printer Ink Bottle - Black',            'ಪ್ರಿಂಟರ್ ಇಂಕ್ ಬ್ಲಾಕ್',       'stationery',     'B2B Ink',        420.00, '100ml',      'High-yield black refill ink for EcoTank/MegaTank',   'images/Printer Ink black.jpg', 1],
+                ['Epson & Pixma Printer Ink Set',         'ಎಪ್ಸನ್ ಇಂಕ್ ಬಾಟಲಿ',          'stationery',     'B2B Ink',        380.00, '70ml',       'Original quality ink refill compatible with Epson/Pixma', 'images/Ink Bottle epson.jpg', 0],
+                ['Camlin Rubber Stamp Ink (30ml)',        'ಕ್ಯಾಮ್ಲಿನ್ ಸ್ಟ್ಯಾಂಪ್ ಇಂಕ್',   'stationery',     'B2B Ink',         30.00, '30ml',       'Quick-drying office rubber stamp ink',               'images/Camlin Rubber Stamp Ink 30.jpg', 0],
+                ['Office Stamp Pad & Refill Ink',         'ಸ್ಟ್ಯಾಂಪ್ ಪ್ಯಾಡ್',            'stationery',     'B2B Ink',         40.00, '1 pc',       'Pre-inked blue stamp pad with refill compatibility', 'images/Stamp Pad.jpg', 0],
+                ['Rubber Bands & Band Paper Pack',        'ಬ್ಯಾಂಡ್ ಪೇಪರ್ & ರಬ್ಬರ್ ಬ್ಯಾಂಡ್','stationery',   'B2B Packaging',   45.00, 'Pack',       'B2B paper bundling bands and heavy rubber bands',    'images/Rubber Bands.jpg', 0],
+                ['Brown Kraft Band Envelopes (25 pcs)',   'ಬ್ರೌನ್ ಎನ್‌ವಲಪ್ ಪ್ಯಾಕ್',      'paper-products', 'B2B Packaging',   40.00, '25 pcs',     'A4 brown kraft document & cash band envelopes',      'images/Brown Envelope.jpg', 0],
+                ['A4 Glossy Photo Paper (20 Sheets)',     'ಫೋಟೋ ಪೇಪರ್ A4',              'paper-products', 'B2B Stationery', 295.00, '20 sheets',  'High-gloss A4 inkjet photo printing sheets',         'images/Photo Paper.jpg', 0],
+                ['Carbon & Tracing Paper Bundle',         'ಕಾರ್ಬನ್ & ಟ್ರೇಸಿಂಗ್ ಪೇಪರ್',   'paper-products', 'B2B Stationery',  35.00, 'Pack',       'Blue bill-book carbon sheets & tracing paper',       'images/Carbon Paper.jpg', 0],
+                ['B2B Disposable Paper Cups (100 pcs)',   'ಪೇಪರ್ ಕಪ್ B2B ಪ್ಯಾಕ್',        'paper-products', 'B2B Packaging',  175.00, '100 pcs',    'Sturdy 100ml paper cups for offices & events',       'images/Zd Retail Pack Of 100 Paper Cups 100ml Disposable Paper 180.jpg', 0],
+                ['Office Paper Clips & Stapler Bundle',   'ಪೇಪರ್ ಕ್ಲಿಪ್ & ಸ್ಟೇಪ್ಲರ್',    'stationery',     'B2B Stationery', 120.00, 'Combo',      'Heavy-duty stapler + 100 galvanized paper clips',    'images/Paper Clips.jpg', 0],
+            ];
+
+            $chkStmt = $pdo->prepare("SELECT id, COALESCE(TRIM(image), '') AS img FROM products WHERE LOWER(name) = LOWER(?) LIMIT 1");
+            $updStmt = $pdo->prepare("UPDATE products SET image = ? WHERE id = ?");
+            $insStmt = $pdo->prepare(
+                "INSERT INTO products
+                    (name, kn_name, category_id, category, price, market_price, unit, description, image, is_featured, stock, status)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,50,1)"
+            );
                 foreach ($sampleProducts as $p) {
-                    $market = $p[4];
-                    $selling = $market + 3.00; // KSR_DEFAULT_PRICE_MARGIN
-                    $ins->execute([$p[0], $p[1], $p[2], $p[3], $selling, $market, $p[5], $p[6]]);
+                    $existing = null;
+                    $chkStmt->execute([$p[0]]);
+                    $existing = $chkStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($existing) {
+                        if ($existing['img'] === '' && $p[7] !== '') {
+                            $updStmt->execute([$p[7], $existing['id']]);
+                        }
+                    } else {
+                        $market = $p[4];
+                        $selling = $market + 3.00;
+                        $insStmt->execute([$p[0], $p[1], $p[2], $p[3], $selling, $market, $p[5], $p[6], $p[7], $p[8]]);
+                    }
                 }
             }
         } catch (Throwable $e) {

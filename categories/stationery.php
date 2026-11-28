@@ -19,35 +19,42 @@ $cartTotal = array_sum(array_map(fn($i) => $i['price'] * $i['qty'], $_SESSION['c
 $isLoggedIn = isset($_SESSION['user_id']);
 $userName = $isLoggedIn ? $_SESSION['user_name'] : 'Guest';
 // ============================================================
-// FETCH PRODUCTS - Try from DB first, fallback to static data
+// FETCH PRODUCTS - Merge DB products with full Stationery + B2B catalog
 // ============================================================
 $categorySlug = 'stationery';
 $stationeryCategory = getCategoryBySlug($categorySlug);
-$productsData = []; // will hold the final product array
-if ($stationeryCategory) {
-  // Fetch products from this category
-  $dbProducts = getProductsByCategory($stationeryCategory['id']);
-  if (!empty($dbProducts)) {
-    foreach ($dbProducts as $p) {
-      // Build description from description_en or use default
-      $description = $p['description_en'] ?? ($p['weight'] ?? 'Quality stationery');
-      $productsData[] = [
-        'id' => $p['id'],
-        'name' => $p['name'],
-        'kn' => $p['kn_name'] ?? '',
-        'category' => $p['category_slug'] ?? 'office',
-        'price' => $p['price'],
-        'imageUrl' => $p['image_url'] ?? '',
-        'description' => $description,
-        'weight' => $p['weight'] ?? ''
-      ];
-    }
+$dbMapped = [];
+$rawDbRows = array_merge(
+  $stationeryCategory ? getProductsByCategory($stationeryCategory['id']) : [],
+  getProductsByCategory('paper-products')
+);
+foreach ($rawDbRows as $p) {
+  $rawCat = strtolower((string)($p['category_slug'] ?? $p['category'] ?? 'office'));
+  $subCat = 'office';
+  if (str_contains($rawCat, 'lamination')) $subCat = 'lamination';
+  elseif (str_contains($rawCat, 'ink')) $subCat = 'ink';
+  elseif (str_contains($rawCat, 'paper')) $subCat = 'paper';
+
+  $rawImg = (string)($p['image'] ?? $p['image_url'] ?? $p['images'] ?? '');
+  $normImg = ksrNormalizeFlatImage($rawImg, '../images/');
+  if ($normImg === '' && !empty($p['name'])) {
+    $normImg = ksrMapDbFallbackImage((string)$p['name'], '../images/');
   }
+
+  $dbMapped[] = [
+    'id'          => (int)($p['id'] ?? 0),
+    'name'        => (string)($p['name'] ?? ''),
+    'kn'          => (string)($p['kn_name'] ?? ''),
+    'category'    => $subCat,
+    'price'       => (float)($p['price'] ?? 0),
+    'imageUrl'    => $normImg,
+    'description' => (string)($p['description'] ?? $p['description_en'] ?? $p['unit'] ?? 'Quality B2B & stationery supply'),
+    'weight'      => (string)($p['weight'] ?? $p['unit'] ?? ''),
+  ];
 }
-// Fallback to static data if no DB products found
-if (empty($productsData)) {
-  // Embedded static product data (same as original HTML)
-  $staticProducts = [
+
+// Embedded static Stationery & B2B catalog (never hidden when DB has rows)
+$staticProducts = [
     ['id' => 1, 'nameEn' => 'Ball Pen', 'category' => 'pens', 'price' => 10, 'imageUrl' => 'images\\Ball Pen.jpg', 'nameKn' => 'ಬಾಲ್ ಪೆನ್', 'description' => 'Smooth writing, long-lasting ink'],
     ['id' => 2, 'nameEn' => 'Gel Pen', 'category' => 'pens', 'price' => 15, 'imageUrl' => 'images\\Gel Pen.jpg', 'nameKn' => 'ಜೆಲ್ ಪೆನ್', 'description' => 'Vibrant colors, effortless flow'],
     ['id' => 3, 'nameEn' => 'Fountain Pen', 'category' => 'pens', 'price' => 70, 'imageUrl' => 'images\\Fountain Pen 50.jpg', 'nameKn' => 'ಫೌಂಟೇನ್ ಪೆನ್', 'description' => 'Classic elegance, refillable'],
@@ -185,20 +192,25 @@ if (empty($productsData)) {
     ['id' => 135, 'nameEn' => 'Board Duster', 'category' => 'Duster', 'price' => 280, 'imageUrl' => 'images\\Board Duster2.jpg', 'nameKn' => '', 'description' => 'Nib set, includes ink'],
     ['id' => 136, 'nameEn' => 'Paint Brush Set', 'category' => 'art', 'price' => 280, 'imageUrl' => 'images\\Camel Champ Brush Set of 7 190.jpg', 'nameKn' => 'ಬಣ್ಣದ ಕುಂಚಗಳು', 'description' => '5 sizes, nylon bristles'],
     // ─── NEW B2B Items: Paper, Lamination, Ink, Band Paper ───────
-    ['id' => 8001, 'nameEn' => 'A4 Copier Paper (500 sheets)', 'category' => 'paper', 'price' => 260, 'imageUrl' => 'images\\Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg', 'nameKn' => 'A4 ಕಾಪಿ ಪೇಪರ್', 'description' => 'Trident Spectra 75 GSM A4 copier paper, 500 sheets ream.', 'images' => ['images\\Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg']],
-    ['id' => 8002, 'nameEn' => 'Chart Paper (Colour Pack)', 'category' => 'paper', 'price' => 60, 'imageUrl' => 'images\\Chart Paper.jpg', 'nameKn' => 'ಚಾರ್ಟ್ ಪೇಪರ್', 'description' => 'Bright coloured chart paper, 10 sheets assorted.', 'images' => ['images\\Chart Paper.jpg']],
-    ['id' => 8003, 'nameEn' => 'Carbon Paper', 'category' => 'paper', 'price' => 35, 'imageUrl' => 'images\\Carbon Paper.jpg', 'nameKn' => 'ಕಾರ್ಬನ್ ಪೇಪರ್', 'description' => 'Standard blue carbon paper for duplicate copies.', 'images' => ['images\\Carbon Paper.jpg']],
-    ['id' => 8004, 'nameEn' => 'Tracing Paper Roll', 'category' => 'paper', 'price' => 50, 'imageUrl' => 'images\\Tracing Paper.jpg', 'nameKn' => 'ಟ್ರೇಸಿಂಗ್ ಪೇಪರ್', 'description' => 'Translucent tracing paper for technical drawing.', 'images' => ['images\\Tracing Paper.jpg']],
+    ['id' => 8000, 'nameEn' => 'JK Copier A4 Paper (500 Sheets, 75 GSM)', 'category' => 'paper', 'price' => 300, 'imageUrl' => 'images\\JK Copier A4 Paper 500 Sheets 75 GSM 285-350.jpg', 'nameKn' => 'JK ಕಾಪಿ A4 ಪೇಪರ್', 'description' => 'JK Copier 75 GSM A4 bright white copier paper ream, 500 sheets.', 'images' => ['images\\JK Copier A4 Paper 500 Sheets 75 GSM 285-350.jpg', 'images\\JK Copier Paper A4 Size 500 Sheets 300.jpg', 'images\\Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg']],
+    ['id' => 8001, 'nameEn' => 'A4 Copier Paper (500 sheets)', 'category' => 'paper', 'price' => 260, 'imageUrl' => 'images\\Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg', 'nameKn' => 'A4 ಕಾಪಿ ಪೇಪರ್', 'description' => 'Trident Spectra 75 GSM A4 copier paper, 500 sheets ream.', 'images' => ['images\\Trident Spectra Spectra -75 Copier Paper, 5 cm x 22 cm x 34 cm 460.jpg', 'images\\JK Copier A4 Paper 500 Sheets 75 GSM 285-350.jpg']],
+    ['id' => 8002, 'nameEn' => 'Chart Paper (Colour Pack)', 'category' => 'paper', 'price' => 60, 'imageUrl' => 'images\\Chart Paper.jpg', 'nameKn' => 'ಚಾರ್ಟ್ ಪೇಪರ್', 'description' => 'Bright coloured chart paper, 10 sheets assorted.', 'images' => ['images\\Chart Paper.jpg', 'images\\Kids Craft Paper.jpg']],
+    ['id' => 8003, 'nameEn' => 'Carbon Paper', 'category' => 'paper', 'price' => 35, 'imageUrl' => 'images\\Carbon Paper.jpg', 'nameKn' => 'ಕಾರ್ಬನ್ ಪೇಪರ್', 'description' => 'Standard blue carbon paper for duplicate copies.', 'images' => ['images\\Carbon Paper.jpg', 'images\\Tracing Paper.jpg']],
+    ['id' => 8004, 'nameEn' => 'Tracing Paper Roll', 'category' => 'paper', 'price' => 50, 'imageUrl' => 'images\\Tracing Paper.jpg', 'nameKn' => 'ಟ್ರೇಸಿಂಗ್ ಪೇಪರ್', 'description' => 'Translucent tracing paper for technical drawing.', 'images' => ['images\\Tracing Paper.jpg', 'images\\Graph Paper.jpg']],
     ['id' => 8005, 'nameEn' => 'Silicone Parchment Paper', 'category' => 'paper', 'price' => 85, 'imageUrl' => 'images\\Silicone Parchment Paper.jpg', 'nameKn' => 'ಪಾರ್ಚ್‌ಮೆಂಟ್ ಪೇಪರ್', 'description' => 'Non-stick baking/cooking parchment paper roll.', 'images' => ['images\\Silicone Parchment Paper.jpg']],
     // Lamination
-    ['id' => 8010, 'nameEn' => 'Lamination Pouch A4 (100 pcs)', 'category' => 'lamination', 'price' => 180, 'imageUrl' => 'images\\Silver Laminated Paper Plates 200.jpg', 'nameKn' => 'A4 ಲ್ಯಾಮಿನೇಷನ್ ಪೌಚ್', 'description' => 'A4 glossy lamination pouches 125 micron, 100 pcs.', 'images' => ['images\\Silver Laminated Paper Plates 200.jpg']],
-    ['id' => 8011, 'nameEn' => 'Silver Laminated Paper Plates', 'category' => 'lamination', 'price' => 200, 'imageUrl' => 'images\\Silver Laminated Paper Plates 200.jpg', 'nameKn' => 'ಸಿಲ್ವರ್ ಲ್ಯಾಮಿನೇಟೆಡ್ ಪ್ಲೇಟ್', 'description' => 'Premium silver laminated disposable paper plates.', 'images' => ['images\\Silver Laminated Paper Plates 200.jpg']],
+    ['id' => 8010, 'nameEn' => 'Lamination Pouch A4 (100 pcs)', 'category' => 'lamination', 'price' => 180, 'imageUrl' => 'images\\Laminating Sheet.jpg', 'nameKn' => 'A4 ಲ್ಯಾಮಿನೇಷನ್ ಪೌಚ್', 'description' => 'A4 glossy lamination pouches 125 micron, 100 pcs.', 'images' => ['images\\Laminating Sheet.jpg', 'images\\Transparent Sheet.jpg', 'images\\Laminating Machine.jpg']],
+    ['id' => 8011, 'nameEn' => 'Silver Laminated Paper Plates', 'category' => 'lamination', 'price' => 200, 'imageUrl' => 'images\\Silver Laminated Paper Plates 200.jpg', 'nameKn' => 'ಸಿಲ್ವರ್ ಲ್ಯಾಮಿನೇಟೆಡ್ ಪ್ಲೇಟ್', 'description' => 'Premium silver laminated disposable paper plates.', 'images' => ['images\\Silver Laminated Paper Plates 200.jpg', 'images\\Disposable Paper Plates Large 1400.jpg']],
+    ['id' => 8012, 'nameEn' => 'Heavy Duty A4 Laminating Machine', 'category' => 'lamination', 'price' => 1800, 'imageUrl' => 'images\\Laminating Machine.jpg', 'nameKn' => 'A4 ಲ್ಯಾಮಿನೇಟಿಂಗ್ ಮೆಷಿನ್', 'description' => 'Heavy duty A4 thermal laminator for ID cards & documents.', 'images' => ['images\\Laminating Machine.jpg', 'images\\Laminating Sheet.jpg']],
     // Ink / Stamps
-    ['id' => 8020, 'nameEn' => 'Rubber Stamp Ink – Camlin', 'category' => 'ink', 'price' => 30, 'imageUrl' => 'images\\Camlin Rubber Stamp Ink 30.jpg', 'nameKn' => 'ಕ್ಯಾಮ್ಲಿನ್ ಸ್ಟ್ಯಾಂಪ್ ಇಂಕ್', 'description' => 'Camlin stamp ink 30ml, blue/black, quick drying.', 'images' => ['images\\Camlin Rubber Stamp Ink 30.jpg', 'images\\Stamp Ink.jpg']],
+    ['id' => 8020, 'nameEn' => 'Rubber Stamp Ink – Camlin', 'category' => 'ink', 'price' => 30, 'imageUrl' => 'images\\Camlin Rubber Stamp Ink 30.jpg', 'nameKn' => 'ಕ್ಯಾಮ್ಲಿನ್ ಸ್ಟ್ಯಾಂಪ್ ಇಂಕ್', 'description' => 'Camlin stamp ink 30ml, blue/black, quick drying.', 'images' => ['images\\Camlin Rubber Stamp Ink 30.jpg', 'images\\Stamp Ink.jpg', 'images\\Faber-Castell Stamp Pad Ink 99.jpg']],
     ['id' => 8021, 'nameEn' => 'Stamp Pad Ink – Soni', 'category' => 'ink', 'price' => 182, 'imageUrl' => 'images\\Soni Officemate Stamp Pad Ink 182.jpg', 'nameKn' => 'ಸ್ಟ್ಯಾಂಪ್ ಪ್ಯಾಡ್ ಇಂಕ್', 'description' => 'Soni Officemate stamp pad ink 182ml, fast drying.', 'images' => ['images\\Soni Officemate Stamp Pad Ink 182.jpg', 'images\\Stamp Ink.jpg']],
     ['id' => 8022, 'nameEn' => 'Stamp Pad (Blue)', 'category' => 'ink', 'price' => 40, 'imageUrl' => 'images\\Stamp Pad.jpg', 'nameKn' => 'ಸ್ಟ್ಯಾಂಪ್ ಪ್ಯಾಡ್', 'description' => 'Office stamp pad, pre-inked blue.', 'images' => ['images\\Stamp Pad.jpg', 'images\\Stamp Pad 1.jpg', 'images\\Stamp Pad2.jpg']],
-    ['id' => 8023, 'nameEn' => 'Stamp Ink Refill', 'category' => 'ink', 'price' => 25, 'imageUrl' => 'images\\Stamp Ink.jpg', 'nameKn' => 'ಸ್ಟ್ಯಾಂಪ್ ಇಂಕ್ ರಿಫಿಲ್', 'description' => 'General purpose stamp ink refill bottle.', 'images' => ['images\\Stamp Ink.jpg']],
-    // Band Paper / Disposables
+    ['id' => 8023, 'nameEn' => 'Stamp Ink Refill', 'category' => 'ink', 'price' => 25, 'imageUrl' => 'images\\Stamp Ink.jpg', 'nameKn' => 'ಸ್ಟ್ಯಾಂಪ್ ಇಂಕ್ ರಿಫಿಲ್', 'description' => 'General purpose stamp ink refill bottle.', 'images' => ['images\\Stamp Ink.jpg', 'images\\Ink Stamp Refill.jpg']],
+    ['id' => 8024, 'nameEn' => 'Printer Ink Bottle – Black (B2B)', 'category' => 'ink', 'price' => 420, 'imageUrl' => 'images\\Printer Ink black.jpg', 'nameKn' => 'ಪ್ರಿಂಟರ್ ಇಂಕ್ ಬ್ಲಾಕ್', 'description' => 'High-yield black refill ink bottle for inkjet tank printers.', 'images' => ['images\\Printer Ink black.jpg', 'images\\Printer Ink bro.jpg', 'images\\Printer Ink epson.jpg']],
+    ['id' => 8025, 'nameEn' => 'Epson & Pixma Ink Bottle Set', 'category' => 'ink', 'price' => 380, 'imageUrl' => 'images\\Ink Bottle epson.jpg', 'nameKn' => 'ಎಪ್ಸನ್ ಇಂಕ್ ಬಾಟಲಿ', 'description' => 'Refill ink bottle set compatible with Epson & Canon Pixma.', 'images' => ['images\\Ink Bottle epson.jpg', 'images\\Ink Bottle pixma.jpg', 'images\\Ink Bottle camlin.jpg']],
+    // Band Paper / Packaging / Disposables
+    ['id' => 8067, 'nameEn' => 'Band Paper & Rubber Bands (B2B Pack)', 'category' => 'office', 'price' => 45, 'imageUrl' => 'images\\Rubber Bands.jpg', 'nameKn' => 'ಬ್ಯಾಂಡ್ ಪೇಪರ್ ಮತ್ತು ರಬ್ಬರ್ ಬ್ಯಾಂಡ್', 'description' => 'Cash & paper bundling bands + kraft strips for B2B billing.', 'images' => ['images\\Rubber Bands.jpg', 'images\\Brown Envelope.jpg', 'images\\Paper Clips.jpg']],
     ['id' => 8070, 'nameEn' => 'Disposable Paper Cups (Small 100ml)', 'category' => 'disposables', 'price' => 99, 'imageUrl' => 'images\\Disposable Paper Cups Small 99.jpg', 'nameKn' => 'ಡಿಸ್ಪೋಸೇಬಲ್ ಕಪ್ (ಸಣ್ಣ)', 'description' => 'Paper cups 100ml, pack of 100. Ideal for offices.', 'images' => ['images\\Disposable Paper Cups Small 99.jpg', 'images\\Zd Retail Pack Of 100 Paper Cups 100ml Disposable Paper 180.jpg', 'images\\Status Printed Disposable Paper Cup 150 ml (25 Pcs) 35.jpg']],
     ['id' => 8071, 'nameEn' => 'Disposable Paper Cups (Medium)', 'category' => 'disposables', 'price' => 99, 'imageUrl' => 'images\\Disposable Paper Cups Medium 99.jpg', 'nameKn' => 'ಡಿಸ್ಪೋಸೇಬಲ್ ಕಪ್ (ಮಧ್ಯಮ)', 'description' => 'Paper cups 150ml, pack of 50.', 'images' => ['images\\Disposable Paper Cups Medium 99.jpg', 'images\\Disposable Paper Cups Large 750.jpg']],
     ['id' => 8073, 'nameEn' => 'Disposable Paper Plates 7 inch', 'category' => 'disposables', 'price' => 70, 'imageUrl' => 'images\\Disposable Paper Plates  7 inch  Naturepac 70.jpg', 'nameKn' => 'ಪೇಪರ್ ಪ್ಲೇಟ್ 7 ಇಂಚ್', 'description' => 'Eco-friendly 7-inch plates, pack of 25.', 'images' => ['images\\Disposable Paper Plates  7 inch  Naturepac 70.jpg', 'images\\Status Super Thick White Round Disposable Paper Plates 60.jpg', 'images\\Square Paper Plates.jpg']],
@@ -222,23 +234,40 @@ if (empty($productsData)) {
     ['id' => 8063, 'nameEn' => 'Brown Envelope (Pack)', 'category' => 'office', 'price' => 15, 'imageUrl' => 'images\\Brown Envelope.jpg', 'nameKn' => 'ಬ್ರೌನ್ ಎನ್‌ವಲಪ್', 'description' => 'Brown kraft envelope A4 size, pack of 25.', 'images' => ['images\\Brown Envelope.jpg']],
     ['id' => 8064, 'nameEn' => 'Cash Book / Account Ledger', 'category' => 'notebooks', 'price' => 75, 'imageUrl' => 'images\\Cash Book.jpg', 'nameKn' => 'ಕ್ಯಾಶ್ ಬುಕ್', 'description' => 'Ruled cash book for daily accounts.', 'images' => ['images\\Cash Book.jpg']],
     ['id' => 8065, 'nameEn' => 'Attendance Register', 'category' => 'notebooks', 'price' => 85, 'imageUrl' => 'images\\Attendance Register.jpg', 'nameKn' => 'ಅಟೆಂಡೆನ್ಸ್ ರಿಜಿಸ್ಟರ್', 'description' => 'Office/school attendance register, 100 pages.', 'images' => ['images\\Attendance Register.jpg']],
-    ['id' => 8066, 'nameEn' => 'Spiral Notebook A5', 'category' => 'notebooks', 'price' => 60, 'imageUrl' => 'images\\Spiral Notebook.jpg', 'nameKn' => 'ಸ್ಪೈರಲ್ ನೋಟ್‌ಬುಕ್', 'description' => 'Spiral bound A5 notebook 200 pages ruled.', 'images' => ['images\\Spiral Notebook.jpg']],
+    ['id' => 8066, 'nameEn' => 'Spiral Notebook A5', 'category' => 
+    'notebooks', 'price' => 60, 'imageUrl' => 'images\\Spiral Notebook.jpg', 'nameKn' => 'ಸ್ಪೈರಲ್ ನೋಟ್‌ಬುಕ್', 'description' => 'Spiral bound A5 notebook 200 pages ruled.', 'images' => ['images\\Spiral Notebook.jpg']],
   ];
-  // Build productsData from static
-  foreach ($staticProducts as $item) {
-    $productsData[] = [
-      'id' => $item['id'],
-      'name' => $item['nameEn'],
-      'kn' => $item['nameKn'] ?? '',
-      'category' => $item['category'],
-      'price' => $item['price'],
-      'imageUrl' => $item['imageUrl'],
-      'images' => $item['images'] ?? [$item['imageUrl']],
-      'description' => $item['description'],
-      'weight' => ''
-    ];
+// Build full catalog from static + explicit normalized multi-images, then merge DB items cleanly
+$staticMapped = [];
+foreach ($staticProducts as $item) {
+  $primaryNorm = ksrNormalizeFlatImage((string)$item['imageUrl'], '../images/');
+  $galList = [];
+  if (!empty($item['images']) && is_array($item['images'])) {
+    foreach ($item['images'] as $gRaw) {
+      $gNorm = ksrNormalizeFlatImage((string)$gRaw, '../images/');
+      if ($gNorm !== '' && !in_array($gNorm, $galList, true)) {
+        $galList[] = $gNorm;
+      }
+    }
   }
+  $staticMapped[] = [
+    'id'          => $item['id'],
+    'name'        => $item['nameEn'],
+    'kn'          => $item['nameKn'] ?? '',
+    'category'    => $item['category'],
+    'price'       => $item['price'],
+    'imageUrl'    => $primaryNorm,
+    'images'      => $galList ?: ($primaryNorm !== '' ? [$primaryNorm] : []),
+    'description' => $item['description'],
+    'weight'      => ''
+  ];
 }
+$productsData = ksrMergeCategoryProducts($dbMapped, $staticMapped, [
+  'nameField'  => 'name',
+  'imageField' => 'imageUrl',
+  'prefix'     => '../images/',
+  'dbIdOffset' => 95000,
+]);
 // Define top pick IDs (from static)
 $topPickIds = [1, 5, 13, 24, 18, 15, 9, 28, 38, 44];
 ?>
@@ -674,6 +703,10 @@ $topPickIds = [1, 5, 13, 24, 18, 15, 9, 28, 38, 44];
       <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="searchInput" placeholder="Search product / ಹುಡುಕಿ" autocomplete="off"></div>
       <div class="filter-pills" id="filterPills">
         <div class="pill active" data-category="all">All / ಎಲ್ಲ</div>
+        <div class="pill" data-category="paper">B2B Paper / ಪೇಪರ್</div>
+        <div class="pill" data-category="lamination">Lamination / ಲ್ಯಾಮಿನೇಷನ್</div>
+        <div class="pill" data-category="ink">Ink &amp; Stamps / ಇಂಕ್</div>
+        <div class="pill" data-category="disposables">Disposables / ಕಪ್ಸ್</div>
         <div class="pill" data-category="pens">Pens / ಪೆನ್ನುಗಳು</div>
         <div class="pill" data-category="notebooks">Notebooks / ನೋಟ್‌ಬುಕ್‌ಗಳು</div>
         <div class="pill" data-category="art">Art / ಕಲೆ</div>
@@ -845,13 +878,13 @@ $topPickIds = [1, 5, 13, 24, 18, 15, 9, 28, 38, 44];
           const hasMulti = imgs.length > 1;
           const mainImg = imgs[0] || '';
           const thumbsHtml = hasMulti ?
-            `<div style="display:flex;gap:3px;padding:3px 0;overflow-x:auto;scrollbar-width:none;">` +
-            imgs.map((u, i) => `<img src="${u}" onclick="event.stopPropagation();switchStatImg_${p.id}(${i},'${u.replace(/'/g,"\\'")}',this)" style="width:30px;height:30px;object-fit:cover;border-radius:5px;border:2px solid ${i===0?'#b45f2b':'#ddd'};cursor:pointer;flex-shrink:0;" onerror="this.style.display='none'" loading="lazy">`).join('') +
+            `<div style="display:flex;gap:4px;padding:4px 0 0;overflow-x:auto;scrollbar-width:none;">` +
+            imgs.map((u, i) => `<img src="${u}" onclick="event.stopPropagation();window.switchStatImg(${p.id},${i},'${u.replace(/'/g,"\\'")}',this)" style="width:30px;height:30px;object-fit:cover;border-radius:5px;border:2px solid ${i===0?'#b45f2b':'#ddd'};cursor:pointer;flex-shrink:0;" onerror="this.style.display='none'" loading="lazy">`).join('') +
             `</div>` :
             '';
           return `<div class="product-card" data-id="${p.id}">
-                <div class="product-image" id="imgwrap-${p.id}" style="position:relative;">
-                  <img id="mainimg-${p.id}" src="${mainImg}" alt="${p.name}" loading="lazy" onerror="this.src='https://placehold.co/400x400?text=Stationery'">
+                <div class="product-image" id="imgwrap-${p.id}" style="position:relative;flex-direction:column;height:auto;">
+                  <img id="mainimg-${p.id}" src="${mainImg}" alt="${p.name}" style="width:100%;height:150px;object-fit:contain;" loading="lazy" onerror="this.src='https://placehold.co/400x400?text=Stationery'">
                   ${thumbsHtml}
                 </div>
                 <div class="product-name">${p.name}</div>
@@ -865,9 +898,15 @@ $topPickIds = [1, 5, 13, 24, 18, 15, 9, 28, 38, 44];
                     <div class="price"><small>₹${p.price} / piece</small></div>
                     <button class="add-btn" data-id="${p.id}" data-add><i class="fa-solid fa-cart-plus"></i></button>
                 </div>
-            </div>
-            <script>function switchStatImg_${p.id}(i,u,el){document.getElementById('mainimg-${p.id}').src=u;document.querySelectorAll('#imgwrap-${p.id} img[onclick]').forEach((t,j)=>{t.style.borderColor=j===i?'#b45f2b':'#ddd';});}<\/script>`;
+            </div>`;
         }).join('');
+        window.switchStatImg = window.switchStatImg || function(pid, i, u) {
+          const mainEl = document.getElementById('mainimg-' + pid);
+          if (mainEl) mainEl.src = u;
+          document.querySelectorAll('#imgwrap-' + pid + ' img[onclick]').forEach((t, j) => {
+            t.style.borderColor = j === i ? '#b45f2b' : '#ddd';
+          });
+        };
         // dynamic price update
         document.querySelectorAll('.weight-select').forEach(select => {
           const pid = parseInt(select.dataset.id);

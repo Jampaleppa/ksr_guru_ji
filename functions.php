@@ -76,7 +76,11 @@ function getStoreFallbackProducts(string $category = '', string $search = ''): a
         ['id' => 9, 'name' => 'Royal Sona Masoori Rice 5kg', 'kn_name' => 'ಸೋನಾ ಮಸೂರಿ ಅಕ್ಕಿ', 'price' => 312.00, 'category_id' => '10', 'category_name' => 'Grains & Cereals', 'icon' => 'fa-wheat-awn', 'images' => 'kitechen all product.jpg', 'is_featured' => 0],
         ['id' => 10, 'name' => 'Farm Fresh Premium Apples 1kg', 'kn_name' => 'ಸೇಬು ಹಣ್ಣುಗಳು', 'price' => 180.00, 'category_id' => '27', 'category_name' => 'Vegetables & Fruits', 'icon' => 'fa-apple-whole', 'images' => 'Banner.png', 'is_featured' => 0],
         ['id' => 11, 'name' => 'Fresh Dairy Milk 1L', 'kn_name' => 'ತಾಜಾ ಹಾಲು', 'price' => 56.00, 'category_id' => '7', 'category_name' => 'Dairy', 'icon' => 'fa-cow', 'images' => 'kitechen all product.jpg', 'is_featured' => 0],
-        ['id' => 12, 'name' => 'Premium Almonds Badam 250g', 'kn_name' => 'ಬಾದಾಮಿ', 'price' => 220.00, 'category_id' => '9', 'category_name' => 'Dry Fruits', 'icon' => 'fa-seedling', 'images' => 'kitechen all product.jpg', 'is_featured' => 0]
+        ['id' => 12, 'name' => 'Premium Almonds Badam 250g', 'kn_name' => 'ಬಾದಾಮಿ', 'price' => 220.00, 'category_id' => '9', 'category_name' => 'Dry Fruits', 'icon' => 'fa-seedling', 'images' => 'kitechen all product.jpg', 'is_featured' => 0],
+        ['id' => 13, 'name' => 'JK Copier A4 Paper (500 Sheets)', 'kn_name' => 'JK ಕಾಪಿ A4 ಪೇಪರ್', 'price' => 298.00, 'category_id' => 'paper-products', 'category_name' => 'B2B Stationery', 'icon' => 'fa-file-lines', 'images' => 'images/JK Copier A4 Paper 500 Sheets 75 GSM 285-350.jpg', 'is_featured' => 1],
+        ['id' => 14, 'name' => 'A4 Lamination Pouches (100 pcs)', 'kn_name' => 'A4 ಲ್ಯಾಮಿನೇಷನ್ ಪೌಚ್', 'price' => 183.00, 'category_id' => 'stationery', 'category_name' => 'B2B Lamination', 'icon' => 'fa-layer-group', 'images' => 'images/Laminating Sheet.jpg', 'is_featured' => 1],
+        ['id' => 15, 'name' => 'Printer Ink Bottle - Black', 'kn_name' => 'ಪ್ರಿಂಟರ್ ಇಂಕ್ ಬ್ಲಾಕ್', 'price' => 423.00, 'category_id' => 'stationery', 'category_name' => 'B2B Ink', 'icon' => 'fa-fill-drip', 'images' => 'images/Printer Ink black.jpg', 'is_featured' => 1],
+        ['id' => 16, 'name' => 'Rubber Bands & Band Paper Pack', 'kn_name' => 'ಬ್ಯಾಂಡ್ ಪೇಪರ್ & ರಬ್ಬರ್ ಬ್ಯಾಂಡ್', 'price' => 48.00, 'category_id' => 'stationery', 'category_name' => 'B2B Packaging', 'icon' => 'fa-box-open', 'images' => 'images/Rubber Bands.jpg', 'is_featured' => 0]
     ];
     if ($category !== '') {
         $catalog = array_values(array_filter($catalog, function ($p) use ($category) {
@@ -89,7 +93,88 @@ function getStoreFallbackProducts(string $category = '', string $search = ''): a
             return mb_stripos($p['name'], $q) !== false || mb_stripos($p['kn_name'], $q) !== false;
         }));
     }
-    return $catalog;
+    return ksrEnrichStoreProductList($catalog);
+}
+
+if (!function_exists('ksrEnrichStoreProductImages')) {
+    /**
+     * Resolve primary image and multi-image gallery variants for storefront products.
+     */
+    function ksrEnrichStoreProductImages(array $row): array
+    {
+        $name   = (string)($row['name'] ?? $row['nameEn'] ?? '');
+        $rawImg = trim((string)($row['image'] ?? $row['images'] ?? ''));
+
+        $primary = $rawImg !== '' ? normalizeImagePath($rawImg) : '';
+        if ($primary === '' && $name !== '' && function_exists('ksrMapDbFallbackImage')) {
+            $primary = ksrMapDbFallbackImage($name, '/images/');
+        }
+
+        $gallery = [];
+        if (function_exists('ksrGetImageVariants')) {
+            $seedInput = ($primary !== '' && strpos($primary, '/images/') === 0) ? $primary : '';
+            $gallery = ksrGetImageVariants($seedInput, $name, '/images/', 5);
+        }
+        if ($primary !== '' && !in_array($primary, $gallery, true)) {
+            array_unshift($gallery, $primary);
+            $gallery = array_slice($gallery, 0, 5);
+        }
+        if ($primary === '' && !empty($gallery)) {
+            $primary = $gallery[0];
+        }
+
+        $row['image']   = $primary;
+        $row['images']  = $primary;
+        $row['gallery'] = $gallery;
+        return $row;
+    }
+}
+
+if (!function_exists('ksrEnrichStoreProductList')) {
+    function ksrEnrichStoreProductList(array $rows): array
+    {
+        return array_map('ksrEnrichStoreProductImages', $rows);
+    }
+}
+
+if (!function_exists('ksrRenderIndexMediaHtml')) {
+    /**
+     * Render product card image or multi-image switcher HTML for index.php.
+     */
+    function ksrRenderIndexMediaHtml(array $p, string $fallbackIcon = 'fa-box'): string
+    {
+        $name    = htmlspecialchars((string)($p['name'] ?? 'Product'), ENT_QUOTES, 'UTF-8');
+        $icon    = htmlspecialchars((string)($p['icon'] ?: $fallbackIcon), ENT_QUOTES, 'UTF-8');
+        $gallery = is_array($p['gallery'] ?? null) ? array_values(array_filter($p['gallery'])) : [];
+        $primary = !empty($p['image']) ? (string)$p['image'] : ($gallery[0] ?? '');
+
+        if (count($gallery) > 1) {
+            $encoded = htmlspecialchars(json_encode($gallery, JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8');
+            $thumbs  = '';
+            foreach ($gallery as $idx => $src) {
+                $sEsc = htmlspecialchars($src, ENT_QUOTES, 'UTF-8');
+                $act  = $idx === 0 ? ' active' : '';
+                $thumbs .= '<img src="' . $sEsc . '" alt="" loading="lazy" class="ksr-gal-thumb' . $act . '" onclick="window.ksrSelectImg(this,' . $idx . ',event)" onerror="this.style.display=\'none\'">';
+            }
+            $firstEsc = htmlspecialchars($gallery[0], ENT_QUOTES, 'UTF-8');
+            return '<div class="ksr-gallery" data-imgs="' . $encoded . '" data-idx="0">'
+                . '<div class="ksr-gal-stage">'
+                . '<img class="ksr-gallery-main" src="' . $firstEsc . '" alt="' . $name . '" loading="lazy" onerror="this.onerror=null;this.style.opacity=\'0.35\'">'
+                . '<button type="button" class="ksr-gal-arrow prev" aria-label="Previous image" onclick="window.ksrStepImg(this,-1,event)">&#8249;</button>'
+                . '<button type="button" class="ksr-gal-arrow next" aria-label="Next image" onclick="window.ksrStepImg(this,1,event)">&#8250;</button>'
+                . '<span class="ksr-gal-badge">1/' . count($gallery) . '</span>'
+                . '</div>'
+                . '<div class="ksr-gal-thumbs">' . $thumbs . '</div>'
+                . '</div>';
+        }
+
+        if ($primary !== '') {
+            $pEsc = htmlspecialchars($primary, ENT_QUOTES, 'UTF-8');
+            return '<img src="' . $pEsc . '" alt="' . $name . '" loading="lazy" onerror="this.outerHTML=\'<i class=\\\'fas ' . $icon . '\\\'></i>\'" />';
+        }
+
+        return '<i class="fas ' . $icon . '"></i>';
+    }
 }
 
 if (!function_exists('getFallbackProducts')) {
@@ -241,7 +326,7 @@ function getProducts(string $category = '', string $search = ''): array
             if ($result) {
                 $rows = [];
                 while ($row = $result->fetch_assoc()) {
-                    $rows[] = $row;
+                    $rows[] = ksrEnrichStoreProductImages($row);
                 }
                 $stmt->close();
                 if (!empty($rows)) return $rows;
@@ -275,7 +360,7 @@ function getProducts(string $category = '', string $search = ''): array
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            if (!empty($rows)) return $rows;
+            if (!empty($rows)) return ksrEnrichStoreProductList($rows);
         } catch (Throwable $e) {
         }
     }
@@ -304,7 +389,7 @@ function getProductById(int $id): ?array
             $result = $stmt->get_result();
             $row = $result ? $result->fetch_assoc() : null;
             $stmt->close();
-            if ($row) return $row;
+            if ($row) return ksrEnrichStoreProductImages($row);
         }
     }
     if (function_exists('getDBConnection')) {
@@ -318,7 +403,7 @@ function getProductById(int $id): ?array
             );
             $stmt->execute([$id]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($row) return $row;
+            if ($row) return ksrEnrichStoreProductImages($row);
         } catch (Throwable $e) {
         }
     }
@@ -344,7 +429,7 @@ function getFeaturedProduct(): ?array
         $result = @$conn->query($sql);
         if ($result) {
             $row = $result->fetch_assoc();
-            if ($row) return $row;
+            if ($row) return ksrEnrichStoreProductImages($row);
         }
     }
     if (function_exists('getDBConnection')) {
@@ -357,7 +442,7 @@ function getFeaturedProduct(): ?array
                     LIMIT 1";
             $stmt = $pdo->query($sql);
             $row = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : null;
-            if ($row) return $row;
+            if ($row) return ksrEnrichStoreProductImages($row);
         } catch (Throwable $e) {
         }
     }
@@ -377,6 +462,23 @@ function getRecommendations(int $excludeId = 0, int $limit = 4): array
 {
     global $conn;
     if (!$conn) {
+        if (function_exists('getDBConnection')) {
+            try {
+                $pdo = getDBConnection();
+                $sql = "SELECT p.*, c.name AS category_name
+                        FROM products p
+                        LEFT JOIN categories c ON p.category_id = c.id
+                        WHERE p.id != ?";
+                $stmt = $pdo->prepare($sql);
+                $stmt->execute([$excludeId]);
+                $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                if (!empty($rows)) {
+                    shuffle($rows);
+                    return ksrEnrichStoreProductList(array_slice($rows, 0, $limit));
+                }
+            } catch (Throwable $e) {
+            }
+        }
         $recs = array_filter(getStoreFallbackProducts(), fn($p) => (int)$p['id'] !== (int)$excludeId);
         return array_slice(array_values($recs), 0, $limit);
     }
@@ -434,7 +536,7 @@ function getRecommendations(int $excludeId = 0, int $limit = 4): array
 
     // Shuffle rows to ensure random display order
     shuffle($rows);
-    return $rows;
+    return ksrEnrichStoreProductList($rows);
 }
 
 /**

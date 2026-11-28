@@ -75,8 +75,11 @@ switch ($route) {
 /**
  * Renders a responsive mobile-first KSR splash screen.
  * Auto-redirects after 1200ms; Enter Now button skips the wait.
+ *
+ * @param string $redirectTarget Target route after splash
+ * @return void
  */
-function renderSplashScreen($redirectTarget) {
+function renderSplashScreen(string $redirectTarget): void {
     $target = htmlspecialchars($redirectTarget, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
