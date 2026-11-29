@@ -151,7 +151,7 @@ function getCookingOilProducts(string $search = ''): array
       // Build variants from price and weight if available (you can store variants as JSON in DB)
       // For now, we'll create a default variant
       $row['variants'] = [
-        ['label' => '1 Litre', 'price' => $row['price']]
+        ['label' => '1 Litre', 'price' => (float)($row['price'] ?? 0)]
       ];
     }
     return $rows;
@@ -333,7 +333,7 @@ $products = ksrMergeCategoryProducts(getCookingOilProducts(), getFallbackCooking
 // Ensure each product has a 'variants' array
 foreach ($products as &$p) {
   if (!isset($p['variants']) || !is_array($p['variants']) || empty($p['variants'])) {
-    $p['variants'] = [['label' => '1 Litre', 'price' => $p['price']]];
+    $p['variants'] = [['label' => '1 Litre', 'price' => (float)($p['price'] ?? $p['weights'][0]['price'] ?? 0)]];
   }
 }
 unset($p);
