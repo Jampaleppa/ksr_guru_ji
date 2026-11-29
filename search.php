@@ -28,6 +28,23 @@ $orderSql = match ($sortParam) {
     default      => 'p.id DESC',
 };
 
+/**
+ * Resolve the primary image path for a search result row without empty-string fallthrough bugs.
+ */
+function ksrSearchProductImage(array $row): string
+{
+    if (function_exists('ksrEnrichStoreProductImages')) {
+        $row = ksrEnrichStoreProductImages($row);
+    }
+    foreach (['image', 'images', 'image_url'] as $key) {
+        $val = trim((string)($row[$key] ?? ''));
+        if ($val !== '') {
+            return $val;
+        }
+    }
+    return '';
+}
+
 // Handle AJAX search autocomplete / live results
 if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
     header('Content-Type: application/json; charset=utf-8');
@@ -74,7 +91,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
 
         $results = [];
         foreach ($rows as $r) {
-            $img = $r['images'] ?? $r['image'] ?? $r['image_url'] ?? '';
+            $img = ksrSearchProductImage($r);
             $results[] = [
                 'id' => (int)($r['id'] ?? 0),
                 'name' => (string)($r['name'] ?? ''),
@@ -82,6 +99,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                 'price' => (float)($r['price'] ?? 0),
                 'stock' => (int)($r['stock'] ?? 10),
                 'category_id' => (int)($r['category_id'] ?? 0),
+                'image' => $img,
                 'images' => $img,
                 'image_url' => $img,
                 'category_name' => (string)($r['category_name'] ?? 'General')
@@ -97,7 +115,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                 if ($minPrice !== null && $pVal < $minPrice) continue;
                 if ($maxPrice !== null && $pVal > $maxPrice) continue;
                 if ($inStockOnly && $stk <= 0) continue;
-                $img = $f['images'] ?? $f['image'] ?? $f['image_url'] ?? '';
+                $img = ksrSearchProductImage($f);
                 $results[] = [
                     'id' => (int)($f['id'] ?? 0),
                     'name' => (string)($f['name'] ?? ''),
@@ -105,6 +123,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                     'price' => $pVal,
                     'stock' => $stk,
                     'category_id' => (int)($f['category_id'] ?? 0),
+                    'image' => $img,
                     'images' => $img,
                     'image_url' => $img,
                     'category_name' => (string)($f['category_name'] ?? 'General')
@@ -610,7 +629,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
                 </div>
             <?php endif; ?>
             <?php foreach ($products as $p): 
-                $img = $p['images'] ?? $p['image_url'] ?? '';
+                $img = ksrSearchProductImage($p);
                 $name = $p['name'] ?? 'Product';
                 $knName = $p['kn_name'] ?? '';
                 $price = number_format((float)($p['price'] ?? 0), 2);

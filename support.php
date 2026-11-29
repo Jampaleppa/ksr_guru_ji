@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 // ============================================================
 // support.php - Support, Terms & Privacy (Dynamic)
 // ============================================================
@@ -1022,7 +1022,7 @@ require_once __DIR__ . '/session.php';
             <div class="contact-icon">✉️</div>
             <h3>Email support</h3>
             <p>For detailed inquiries &amp; documents</p>
-            <a href="mailto:ksrguruji26@gmail.com" class="email-link">support@ksrguru.com</a>
+            <a href="mailto:ksrguruji26@gmail.com" class="email-link">ksrguruji26@gmail.com</a>
             <p class="info-note">typically replies within 2 hours</p>
           </article>
 
@@ -1092,7 +1092,7 @@ require_once __DIR__ . '/session.php';
           <h2>4. Delivery Policy</h2>
           <p>We strive to deliver within the estimated time frames (same-day for orders placed before 2 PM, 60‑minute emergency delivery subject to location). However, delays may occur due to unforeseen circumstances. Delivery charges, if applicable, will be shown at checkout. Title and risk of loss pass to you upon delivery.</p>
           <h2>5. Returns &amp; Refunds</h2>
-          <p>We accept returns within 7 days of delivery for unopened, unused products in original packaging. Perishable items (e.g., fresh produce, dairy) are non‑returnable unless damaged upon arrival. To initiate a return, contact support@ksrguru.com. Refunds will be processed to the original payment method within 7‑10 business days after approval.</p>
+          <p>We accept returns within 7 days of delivery for unopened, unused products in original packaging. Perishable items (e.g., fresh produce, dairy) are non‑returnable unless damaged upon arrival. To initiate a return, contact ksrguruji26@gmail.com. Refunds will be processed to the original payment method within 7‑10 business days after approval.</p>
           <h2>6. Payment Methods</h2>
           <p>We accept major credit/debit cards, UPI, net banking, and cash on delivery (where available). All payments are securely processed. You agree to provide accurate payment information and authorize us to charge the total order amount.</p>
           <h2>7. Account Registration</h2>
@@ -1102,15 +1102,15 @@ require_once __DIR__ . '/session.php';
           <h2>9. Limitation of Liability</h2>
           <p>To the maximum extent permitted by law, KSR GURU shall not be liable for any indirect, incidental, or consequential damages arising from the use of our Services. Our total liability shall not exceed the amount you paid for the specific order giving rise to the claim.</p>
           <h2>10. Governing Law &amp; Dispute Resolution</h2>
-          <p>These terms are governed by the laws of India. Any disputes shall be subject to the exclusive jurisdiction of the courts in Your City, India. We encourage you to contact us first to resolve any issues amicably.</p>
+          <p>These terms are governed by the laws of India. Any disputes shall be subject to the exclusive jurisdiction of the courts in Gajendragad, Karnataka, India. We encourage you to contact us first to resolve any issues amicably.</p>
           <h2>11. Modifications to Terms</h2>
           <p>We may update these Terms &amp; Conditions from time to time. Continued use of our Services after changes constitutes acceptance of the revised terms. Please review this page periodically.</p>
           <h2>12. Contact Us</h2>
           <p>If you have any questions about these Terms &amp; Conditions, please contact us:</p>
           <ul>
-            <li><strong>Email:</strong> <a href="mailto:support@ksrguru.com">support@ksrguru.com</a></li>
+            <li><strong>Email:</strong> <a href="mailto:ksrguruji26@gmail.com">ksrguruji26@gmail.com</a></li>
             <li><strong>Phone:</strong> 8088584421, 8762474406</li>
-            <li><strong>Address:</strong> Your City, India</li>
+            <li><strong>Address:</strong> Gajendragad, Karnataka, India</li>
           </ul>
           <div class="last-updated">
             <p><strong>Last Updated:</strong> Aug 21, 2026</p>
@@ -1146,14 +1146,14 @@ require_once __DIR__ . '/session.php';
           <h2>4. Cookies &amp; Tracking</h2>
           <p>We use cookies to enhance your browsing experience, remember your preferences, and analyze site traffic. You can disable cookies in your browser settings, but some features may not function properly.</p>
           <h2>5. Your Rights</h2>
-          <p>You have the right to access, correct, or delete your personal data. To exercise these rights, please contact us at <a href="mailto:support@ksrguru.com">support@ksrguru.com</a>. You may also opt out of marketing emails at any time.</p>
+          <p>You have the right to access, correct, or delete your personal data. To exercise these rights, please contact us at <a href="mailto:ksrguruji26@gmail.com">ksrguruji26@gmail.com</a>. You may also opt out of marketing emails at any time.</p>
           <h2>6. Children's Privacy</h2>
           <p>Our services are not intended for children under 13. We do not knowingly collect information from minors.</p>
           <h2>7. Changes to This Policy</h2>
           <p>We may update this privacy policy occasionally. Any changes will be posted on this page with an updated effective date. We encourage you to review this page periodically.</p>
           <div class="last-updated">
             <p><strong>Last Updated:</strong> March 21, 2026</p>
-            <p>For any questions regarding this privacy policy, please contact us at <a href="mailto:support@ksrguru.com">support@ksrguru.com</a> or call 8088584421.</p>
+            <p>For any questions regarding this privacy policy, please contact us at <a href="mailto:ksrguruji26@gmail.com">ksrguruji26@gmail.com</a> or call 8088584421.</p>
           </div>
         </div>
 
@@ -1189,7 +1189,7 @@ require_once __DIR__ . '/session.php';
             <li>Our team reviews your request within 24 hours.</li>
           </ol>
           <h2>4. Damaged or Wrong Items</h2>
-          <p>If you receive a damaged, spoiled, or incorrect item, please contact us within <strong>24 hours of delivery</strong> via WhatsApp at <a href="https://wa.me/918088584421">8088584421</a> or email <a href="mailto:support@ksrguru.com">support@ksrguru.com</a> with your order ID and a photo.</p>
+          <p>If you receive a damaged, spoiled, or incorrect item, please contact us within <strong>24 hours of delivery</strong> via WhatsApp at <a href="https://wa.me/918088584421">8088584421</a> or email <a href="mailto:ksrguruji26@gmail.com">ksrguruji26@gmail.com</a> with your order ID and a photo.</p>
           <h2>5. Refund Process</h2>
           <p>Once your return is approved:</p>
           <ul>
@@ -1207,7 +1207,7 @@ require_once __DIR__ . '/session.php';
           <p>For refund queries, contact our support team:</p>
           <ul>
             <li><strong>WhatsApp:</strong> <a href="https://wa.me/918088584421">8088584421</a></li>
-            <li><strong>Email:</strong> <a href="mailto:support@ksrguru.com">support@ksrguru.com</a></li>
+            <li><strong>Email:</strong> <a href="mailto:ksrguruji26@gmail.com">ksrguruji26@gmail.com</a></li>
             <li><strong>Hours:</strong> Mon–Sat, 9 AM – 7 PM</li>
           </ul>
           <div class="last-updated">
@@ -1271,7 +1271,7 @@ require_once __DIR__ . '/session.php';
         },
         {
           keywords: ['wrong item', 'incorrect', 'not what i ordered', 'different product', 'mismatch'],
-          suggestion: '🔄 **Wrong item received** – We’re sorry for the mix‑up. Please email <strong>support@ksrguru.com</strong> with your order number and a photo of the item. Our team will arrange a replacement or refund within 24 hours.'
+          suggestion: '🔄 **Wrong item received** – We’re sorry for the mix‑up. Please email <strong>ksrguruji26@gmail.com</strong> with your order number and a photo of the item. Our team will arrange a replacement or refund within 24 hours.'
         },
         {
           keywords: ['return', 'refund', 'cancel', 'want to return', 'money back'],
@@ -1283,7 +1283,7 @@ require_once __DIR__ . '/session.php';
         },
         {
           keywords: ['damaged', 'broken', 'leaking', 'quality issue', 'spoiled'],
-          suggestion: '⚠️ **Damaged product** – We apologise for the inconvenience. Please take a photo and send it to <strong>support@ksrguru.com</strong> along with order ID. We will issue a replacement or full refund immediately.'
+          suggestion: '⚠️ **Damaged product** – We apologise for the inconvenience. Please take a photo and send it to <strong>ksrguruji26@gmail.com</strong> along with order ID. We will issue a replacement or full refund immediately.'
         },
         {
           keywords: ['payment failed', 'money deducted', 'charged twice', 'refund not received', 'payment issue'],
@@ -1295,11 +1295,11 @@ require_once __DIR__ . '/session.php';
         },
         {
           keywords: ['coupon', 'offer', 'discount', 'promo code', 'not working'],
-          suggestion: '🏷️ **Coupon / offer** – Check if the coupon is valid for your items and minimum order. For specific issues, email <strong>support@ksrguru.com</strong> with the code and we’ll manually apply it.'
+          suggestion: '🏷️ **Coupon / offer** – Check if the coupon is valid for your items and minimum order. For specific issues, email <strong>ksrguruji26@gmail.com</strong> with the code and we’ll manually apply it.'
         },
         {
           keywords: ['account', 'login', 'sign in', 'password', 'can’t log in'],
-          suggestion: '🔐 **Account access** – Try resetting your password via the app. If you still face issues, contact live chat or email <strong>support@ksrguru.com</strong> with your registered mobile.'
+          suggestion: '🔐 **Account access** – Try resetting your password via the app. If you still face issues, contact live chat or email <strong>ksrguruji26@gmail.com</strong> with your registered mobile.'
         }
       ];
       const defaultSuggestion = '🔎 **AI suggestion** – Based on your input, we recommend visiting our <strong>FAQ section</strong> or starting a <strong>live chat</strong> from the app. You can also call our helpline <strong>8088584421</strong> for personal assistance.';

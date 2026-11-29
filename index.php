@@ -362,7 +362,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle Menu"><i class="fas fa-bars"></i></button>
                 </div>
             </nav>
-        </div>F
+        </div>
     </header>
 
     <!-- ============================================================
