@@ -193,6 +193,43 @@ if ($cleanPath === 'sw.js') {
     exit(0);
 }
 
+// Serve dynamic host-aware robots.txt & sitemap.xml for Google Search Console
+if ($cleanPath === 'robots.txt' || $cleanPath === 'robots.php') {
+    require $rootDir . '/robots.php';
+    exit(0);
+}
+if ($cleanPath === 'sitemap.xml' || $cleanPath === 'sitemap.php') {
+    require $rootDir . '/sitemap.php';
+    exit(0);
+}
+
+// Serve Google Search Console HTML file verification (googleXXXXXXXX.html)
+if (preg_match('#^(google[a-z0-9]{8,48}\.html)$#i', $cleanPath, $gvMatch)) {
+    $gvFile = $gvMatch[1];
+    $staticGv = $rootDir . '/' . $gvFile;
+    if (is_file($staticGv)) {
+        header('Content-Type: text/html; charset=utf-8');
+        readfile($staticGv);
+        exit(0);
+    }
+    $configuredGv = '';
+    if (is_file($rootDir . '/config.php') && is_file($rootDir . '/includes/seo_helper.php')) {
+        require_once $rootDir . '/config.php';
+        require_once $rootDir . '/includes/seo_helper.php';
+        $gscCfg = ksr_google_console_settings();
+        $configuredGv = (string) ($gscCfg['google_verification_file'] ?? '');
+    }
+    if ($configuredGv !== '' && strcasecmp($configuredGv, $gvFile) === 0) {
+        header('Content-Type: text/html; charset=utf-8');
+        echo 'google-site-verification: ' . $configuredGv;
+        exit(0);
+    }
+    http_response_code(404);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo 'Google verification file not configured.';
+    exit(0);
+}
+
 // Serve binary app downloads (APK, AAB, MobileConfig)
 if (preg_match('#^downloads/(.+\.(apk|aab|mobileconfig))$#i', $cleanPath, $dlMatch)) {
     $dlFile = $rootDir . '/' . $cleanPath;

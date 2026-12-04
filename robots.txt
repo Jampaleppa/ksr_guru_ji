@@ -1,25 +1,28 @@
 User-agent: *
+Allow: /
+Allow: /index.php
+Allow: /categories/
+Allow: /search.php
+Allow: /about.php
+Allow: /contact.php
+Allow: /download-app.php
+Allow: /WhatsApp/telehealth/find-doctor.php
+Allow: /WhatsApp/telehealth/pharmacy.php
+
 Disallow: /admin/
 Disallow: /api/
+Disallow: /delivery/
+Disallow: /payment/
+Disallow: /payment-methods/
+Disallow: /payment-core/
 Disallow: /includes/
-Disallow: /logs/
 Disallow: /invoices/
-Disallow: /WhatsApp/telehealth/admin-dashboard.php
-Disallow: /WhatsApp/telehealth/pharmacist-dashboard.php
-Disallow: /WhatsApp/telehealth/pharmacy-dashboard.php
-Disallow: /WhatsApp/telehealth/doctor-consultation-room.php
-Disallow: /seed-telehealth-data.php
+Disallow: /invoice.php
+Disallow: /logs/
+Disallow: /storage/
+Disallow: /tests/
 Disallow: /*.sql$
 Disallow: /*.log$
 Disallow: /*.sqlite$
 
-# Allow public-facing pages
-Allow: /index.php
-Allow: /WhatsApp/telehealth/find-doctor.php
-Allow: /WhatsApp/telehealth/patient-dashboard.php
-Allow: /WhatsApp/telehealth/pharmacy.php
-Allow: /cart.php
-Allow: /checkout.php
-
-Sitemap: https://ksr-guru-ji-upload.vercel.app/sitemap.xml
-
+Sitemap: https://ksrguruji.vercel.app/sitemap.xml

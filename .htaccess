@@ -5,7 +5,9 @@ Options -Indexes
     RewriteEngine On
     RewriteBase /
 
-    # Explicit routing for checkout and cart directories
+    # Explicit routing for Search Console & checkout/cart directories
+    RewriteRule ^robots\.txt$ robots.php [NC,L]
+    RewriteRule ^sitemap\.xml$ sitemap.php [NC,L]
     RewriteRule ^checkout/?$ checkout.php [NC,L]
     RewriteRule ^cart/?$ cart.php [NC,L]
 

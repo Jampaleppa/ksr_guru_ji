@@ -230,7 +230,12 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
     <meta property="og:title" content="KSR GURU JI – Everything Your Family Needs" />
     <meta property="og:description" content="Groceries, medicines & more delivered in 45 minutes." />
     <meta property="og:image" content="/icon-512.jpg" />
-    <meta property="og:url" content="https://ksrguruji.com/" />
+    <?php
+    require_once __DIR__ . '/includes/seo_helper.php';
+    $ksrBaseUrl = ksr_site_base_url();
+    ?>
+    <meta property="og:url" content="<?= htmlspecialchars($ksrBaseUrl . '/', ENT_QUOTES, 'UTF-8') ?>" />
+    <?php ksr_render_google_console_head($pdo ?? null, ['canonical_path' => '/', 'structured_data' => true]); ?>
 
     <!-- ═══ Fonts & Styles ═══ -->
     <!-- Font Awesome 6 -->

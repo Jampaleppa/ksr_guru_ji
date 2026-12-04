@@ -78,6 +78,18 @@
       "dest": "/api/index.php"
     },
     {
+      "src": "^/robots\\.txt$",
+      "dest": "/api/index.php"
+    },
+    {
+      "src": "^/sitemap\\.xml$",
+      "dest": "/api/index.php"
+    },
+    {
+      "src": "^/google[a-zA-Z0-9]+\\.html$",
+      "dest": "/api/index.php"
+    },
+    {
       "src": "^/downloads/(.*)$",
       "dest": "/api/index.php"
     },

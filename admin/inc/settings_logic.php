@@ -86,6 +86,9 @@ if (!function_exists('getDefaultSettings')) {
                 'payment_integration' => true,
                 'gemini_api_key' => getenv('GEMINI_API_KEY') ?: '',
                 'gemini_model' => 'gemini-2.5-flash',
+                'google_site_verification' => getenv('GOOGLE_SITE_VERIFICATION') ?: '',
+                'google_verification_file' => getenv('GOOGLE_SITE_VERIFICATION_FILE') ?: '',
+                'google_analytics_id' => getenv('GA_MEASUREMENT_ID') ?: '',
                 'api_key' => getenv('KSR_INTERNAL_API_KEY') ?: '',
             ],
             'staff' => [

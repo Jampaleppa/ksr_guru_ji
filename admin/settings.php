@@ -10,6 +10,7 @@ require_once 'inc/auth_check.php';
 require_once '../config.php';
 require_once 'inc/functions.php';
 require_once 'inc/settings_logic.php';
+require_once __DIR__ . '/../includes/seo_helper.php';
 require_once __DIR__ . '/inc/whatsapp/WhatsAppFactory.php';
 
 $pdo = getDBConnection();
@@ -51,6 +52,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
             }
             if ($key === 'gemini_api_key' && trim((string)$value) === '') {
                 continue;
+            }
+            if ($key === 'google_site_verification') {
+                $value = trim((string)$value) !== '' ? ksr_extract_google_verification_token((string)$value) : '';
+            } elseif ($key === 'google_verification_file') {
+                $value = trim((string)$value) !== '' ? ksr_extract_google_verification_filename((string)$value) : '';
+            } elseif ($key === 'google_analytics_id') {
+                $value = trim((string)$value) !== '' ? ksr_extract_ga_measurement_id((string)$value) : '';
             }
             $value = settings_encode_value($value);
             $stmt->execute([$key, $value, $category, $nowTs]);
@@ -1537,6 +1545,51 @@ if (isset($_GET['err'])) $error = $_GET['err'];
                                         <option value="gemini-3-flash-preview" <?= $selModel === 'gemini-3-flash-preview' ? 'selected' : '' ?>>gemini-3-flash-preview</option>
                                         <option value="gemini-flash-latest" <?= $selModel === 'gemini-flash-latest' ? 'selected' : '' ?>>gemini-flash-latest</option>
                                     </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <?php
+                        $gscBase = rtrim(ksr_site_base_url(), '/');
+                        $gscEffective = ksr_google_console_settings($pdo);
+                        ?>
+                        <div class="notification-category" style="margin-bottom:24px;">
+                            <h3 style="border-bottom:2px solid var(--border-light); padding-bottom:8px; margin-bottom:16px; color:var(--accent); display:flex; align-items:center; gap:8px;">
+                                <i class="fab fa-google"></i> Google Search Console &amp; Analytics
+                            </h3>
+                            <div role="status" style="padding:12px 14px;margin-bottom:16px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:8px;font-size:0.88rem;line-height:1.55;">
+                                <strong>Ready to add in Google Search Console:</strong><br>
+                                Sitemap URL: <a href="<?= htmlspecialchars($gscBase . '/sitemap.xml') ?>" target="_blank" rel="noopener"><code><?= htmlspecialchars($gscBase . '/sitemap.xml') ?></code></a>
+                                &nbsp;|&nbsp;
+                                Robots URL: <a href="<?= htmlspecialchars($gscBase . '/robots.txt') ?>" target="_blank" rel="noopener"><code><?= htmlspecialchars($gscBase . '/robots.txt') ?></code></a><br>
+                                <small>Note: For Vercel production, set <code>GOOGLE_SITE_VERIFICATION</code>, <code>GOOGLE_SITE_VERIFICATION_FILE</code>, or <code>GA_MEASUREMENT_ID</code> in Vercel Environment Variables if using ephemeral SQLite.</small>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>HTML Meta Tag Verification Code</label>
+                                    <input type="text" name="settings[google_site_verification]" class="form-control"
+                                        value="<?= htmlspecialchars($currentSettings['google_site_verification'] ?: $gscEffective['google_site_verification']) ?>"
+                                        placeholder="Paste token or full &lt;meta name=&quot;google-site-verification&quot; ...&gt;">
+                                </div>
+                                <div class="form-group">
+                                    <label>HTML Verification Filename (Optional)</label>
+                                    <input type="text" name="settings[google_verification_file]" class="form-control"
+                                        value="<?= htmlspecialchars($currentSettings['google_verification_file'] ?: $gscEffective['google_verification_file']) ?>"
+                                        placeholder="e.g. google1234567890abcdef.html">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Google Analytics 4 Measurement ID (Optional)</label>
+                                    <input type="text" name="settings[google_analytics_id]" class="form-control"
+                                        value="<?= htmlspecialchars($currentSettings['google_analytics_id'] ?: $gscEffective['google_analytics_id']) ?>"
+                                        placeholder="e.g. G-XXXXXXXXXX">
+                                </div>
+                                <div class="form-group">
+                                    <label>Search Console Verification Status</label>
+                                    <div class="form-control" aria-readonly="true">
+                                        <?= ($gscEffective['google_site_verification'] !== '' || $gscEffective['google_verification_file'] !== '') ? 'Verification tag / file configured' : 'Sitemap & Robots active — add token above or via env' ?>
+                                    </div>
                                 </div>
                             </div>
                         </div>
