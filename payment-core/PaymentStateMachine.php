@@ -60,11 +60,12 @@ class PaymentStateMachine
         );
 
         // Build UPDATE fields
-        $sets   = ['status = ?', 'updated_at = NOW()'];
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+        $sets   = ['status = ?', "updated_at = {$nowSql}"];
         $params = [$newStatus];
 
         if ($newStatus === 'success' || $newStatus === 'cod_collected') {
-            $sets[]   = 'verified_at = COALESCE(verified_at, NOW())';
+            $sets[]   = "verified_at = COALESCE(verified_at, {$nowSql})";
             if (!empty($context['verification_source'])) {
                 $sets[]   = 'verification_source = ?';
                 $params[] = $context['verification_source'];

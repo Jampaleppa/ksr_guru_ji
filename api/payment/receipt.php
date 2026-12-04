@@ -8,9 +8,10 @@ require_once dirname(__DIR__, 2) . '/payment-core/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/payment-core/ReceiptGenerator.php';
 
 use KsrPay\ReceiptGenerator;
+use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
+if (!SecurityManager::hasSessionUserOrGuestOrder()) {
     http_response_code(401);
     header('Content-Type: application/json');
     echo json_encode(['success' => false, 'error' => 'Authentication required.']);
@@ -18,7 +19,7 @@ if (empty($_SESSION['user_id'])) {
 }
 
 $paymentId = trim($_GET['pid'] ?? '');
-$userId    = (int)$_SESSION['user_id'];
+$userId    = SecurityManager::getActiveUserId();
 
 if ($paymentId === '') {
     http_response_code(400);

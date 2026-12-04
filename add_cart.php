@@ -18,8 +18,8 @@ if (!isset($_SESSION['cart'])) {
 
 // --- Get parameters ---
 // Basic product ID and quantity (bounded 1 to 999)
-$productIdRaw = isset($_POST['id']) ? trim($_POST['id']) : (isset($_GET['id']) ? trim($_GET['id']) : '');
-$quantity = isset($_POST['qty']) ? (int)$_POST['qty'] : (isset($_GET['qty']) ? (int)$_GET['qty'] : 1);
+$productIdRaw = isset($_POST['id']) ? trim($_POST['id']) : (isset($_POST['product_id']) ? trim($_POST['product_id']) : (isset($_GET['id']) ? trim($_GET['id']) : (isset($_GET['product_id']) ? trim($_GET['product_id']) : '')));
+$quantity = isset($_POST['qty']) ? (int)$_POST['qty'] : (isset($_POST['quantity']) ? (int)$_POST['quantity'] : (isset($_GET['qty']) ? (int)$_GET['qty'] : (isset($_GET['quantity']) ? (int)$_GET['quantity'] : 1)));
 $quantity = max(1, min(999, $quantity));
 
 // Optional variant (e.g., weight, size)

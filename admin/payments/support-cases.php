@@ -92,7 +92,7 @@ if (!function_exists('qs')) {
 $openCount          = qs($pdo, "SELECT COUNT(*) FROM payment_support_cases WHERE status='open'");
 $investigatingCount = qs($pdo, "SELECT COUNT(*) FROM payment_support_cases WHERE status='investigating'");
 $awaitingCount      = qs($pdo, "SELECT COUNT(*) FROM payment_support_cases WHERE status='awaiting_customer'");
-$resolvedToday      = qs($pdo, "SELECT COUNT(*) FROM payment_support_cases WHERE status IN ('resolved','closed') AND DATE(resolved_at)=CURDATE()");
+$resolvedToday      = qs($pdo, "SELECT COUNT(*) FROM payment_support_cases WHERE status IN ('resolved','closed') AND DATE(resolved_at)=?", [date('Y-m-d')]);
 
 // ── Case List ─────────────────────────────────────────────────────────────────
 $where  = [];
@@ -174,7 +174,7 @@ th{background:#f5f5f5;font-weight:600;color:#555}
 </style>
 </head>
 <body>
-<?php if (file_exists(__DIR__ . '/../../global-header.php')) include __DIR__ . '/../../global-header.php'; ?>
+<?php require_once __DIR__ . '/../inc/payments_nav.php'; ?>
 <div class="admin-wrap">
   <div class="nav-links">
     <a href="/admin/payments/dashboard.php">← Dashboard</a>

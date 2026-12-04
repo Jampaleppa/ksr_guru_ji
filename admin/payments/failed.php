@@ -79,7 +79,7 @@ tr:hover{background:#fff8f8}
 </style>
 </head>
 <body>
-<?php if (file_exists(__DIR__ . '/../../global-header.php')) include __DIR__ . '/../../global-header.php'; ?>
+<?php require_once __DIR__ . '/../inc/payments_nav.php'; ?>
 <div class="admin-wrap">
   <div class="nav-links">
     <a href="/admin/payments/dashboard.php">← Dashboard</a>

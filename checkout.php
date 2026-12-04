@@ -955,6 +955,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 }
                 $response['discount']    = $couponDiscount;
                 $response['coupon_code'] = $appliedCouponCode;
+                if (!empty($response['success'])) {
+                    try {
+                        require_once __DIR__ . '/delivery/bootstrap.php';
+                        if (function_exists('delivery_notify_new_order')) {
+                            delivery_notify_new_order($pdo, (int)$orderId);
+                        }
+                    } catch (Throwable $ignore) {
+                    }
+                }
                 ksrSaveOrderIdempotency($pdo, $idempotencyKey, (int)$orderId, $response);
                 echo json_encode($response);
                 exit;
@@ -1041,15 +1050,44 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 ]);
             }
 
+            // Always register order in guest session so payment/status/tracking pages work for both guests and logged-in users
+            if (!isset($_SESSION['ksr_guest_orders']) || !is_array($_SESSION['ksr_guest_orders'])) {
+                $_SESSION['ksr_guest_orders'] = [];
+            }
+            if (!in_array((int)$orderId, array_map('intval', $_SESSION['ksr_guest_orders']), true)) {
+                $_SESSION['ksr_guest_orders'][] = (int)$orderId;
+            }
+
+            // Helper to initialize a KsrPay payment_transactions record for KSR PAY pages
+            $createKsrPayTransaction = function (string $ksrMethod) use ($pdo, $orderId, $userId): ?string {
+                try {
+                    require_once __DIR__ . '/payment-core/bootstrap.php';
+                    $uid = (int)($userId ?? 0);
+                    $idem = new \KsrPay\IdempotencyManager($pdo);
+                    $key  = $idem->generate((int)$orderId, $uid, $ksrMethod);
+                    $mgr  = new \KsrPay\PaymentManager($pdo);
+                    $res  = $mgr->createPayment((int)$orderId, $uid, $ksrMethod, $key);
+                    return $res['payment_id'] ?? null;
+                } catch (\Throwable $e) {
+                    error_log('createKsrPayTransaction error: ' . $e->getMessage());
+                    return null;
+                }
+            };
+
             // Direct Bank Transfer without immediate UTR
             if ($payment_method === 'bank_transfer') {
+                $ksrPid = $createKsrPayTransaction('bank_transfer');
                 $_SESSION['cart'] = [];
+                $redirectTarget = $ksrPid
+                    ? ('/payment-methods/bank-transfer/instructions.php?pid=' . urlencode($ksrPid) . '&oid=' . $orderId)
+                    : ('/payment/index.php?oid=' . $orderId);
                 $finalizeCreateOrder([
                     'success' => true,
                     'order_id' => $orderId,
                     'order_number' => $orderNumber,
+                    'payment_id' => $ksrPid,
                     'bank_transfer' => true,
-                    'redirect_url' => '/payment-methods/bank-transfer/instructions.php?pid=' . urlencode($orderNumber) . '&oid=' . $orderId,
+                    'redirect_url' => $redirectTarget,
                     'amount' => round($total * 100),
                     'customer_name' => $name,
                     'customer_email' => $email,
@@ -1058,12 +1096,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 ]);
             }
 
-            // Generate Razorpay Order if not COD
+            // Generate Razorpay Order if not COD (or route cleanly to KSR UPI/QR when Razorpay is not active)
             if ($payment_method !== 'cod') {
                 if (file_exists(__DIR__ . '/razorpay_helper.php')) {
                     require_once __DIR__ . '/razorpay_helper.php';
                 } else {
                     require_once __DIR__ . '/../api/razorpay_helper.php';
+                }
+
+                // If Razorpay is not enabled/configured (and not in local simulation mode), route directly to KSR UPI QR page
+                if (!RazorpayHelper::isEnabled() && !RazorpayHelper::simulationAllowed()) {
+                    $ksrPid = $createKsrPayTransaction('upi');
+                    $_SESSION['cart'] = [];
+                    $redirectTarget = $ksrPid
+                        ? ('/payment-methods/upi/merchant_qr.php?pid=' . urlencode($ksrPid) . '&oid=' . $orderId)
+                        : ('/payment/index.php?oid=' . $orderId);
+                    $finalizeCreateOrder([
+                        'success' => true,
+                        'order_id' => $orderId,
+                        'order_number' => $orderNumber,
+                        'payment_id' => $ksrPid,
+                        'amount' => round($total * 100),
+                        'customer_name' => $name,
+                        'customer_email' => $email,
+                        'customer_phone' => $phone,
+                        'redirect_url' => $redirectTarget,
+                        'message' => 'Proceeding to KSR GURU JI UPI / QR payment...'
+                    ]);
                 }
 
                 $rzpOrder = RazorpayHelper::createOrder($total, $orderNumber);
@@ -1101,13 +1160,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                         'checkout'
                     );
 
-                    // Track this order in the session so a guest can poll
-                    // its payment status.
-                    if (!isset($_SESSION['ksr_guest_orders']) || !is_array($_SESSION['ksr_guest_orders'])) {
-                        $_SESSION['ksr_guest_orders'] = [];
-                    }
-                    $_SESSION['ksr_guest_orders'][] = $orderId;
-
                     // Clear cart now that gateway order is created successfully
                     $_SESSION['cart'] = [];
 
@@ -1125,42 +1177,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                         'message' => 'Order initiated, open payment gateway.'
                     ]);
                 } else {
-                    // Online payment could not be initiated — mark the
-                    // payment failed so it does not linger as initiated.
-                    try {
-                        applyPaymentStatus($pdo, $paymentRecordId, 'failed', [
-                            'event_type' => 'GATEWAY_ORDER_CREATION_FAILED',
-                            'failure_code' => 'GATEWAY_ORDER_FAILED',
-                            'failure_reason' => (string)($rzpOrder['error'] ?? 'Razorpay order creation failed.'),
-                            'source' => 'checkout',
-                        ]);
-                    } catch (Throwable $ignore) {
-                    }
-
+                    // Online gateway unavailable — route seamlessly to KSR PAY (UPI / COD / Bank Transfer)
+                    $ksrPid = $createKsrPayTransaction('upi');
                     $_SESSION['cart'] = [];
+                    $redirectTarget = $ksrPid
+                        ? ('/payment-methods/upi/merchant_qr.php?pid=' . urlencode($ksrPid) . '&oid=' . $orderId)
+                        : ('/payment/index.php?oid=' . $orderId);
                     $finalizeCreateOrder([
                         'success' => true,
                         'order_id' => $orderId,
                         'order_number' => $orderNumber,
-                        'redirect_url' => '/payment/index.php?oid=' . $orderId,
+                        'payment_id' => $ksrPid,
+                        'amount' => round($total * 100),
+                        'redirect_url' => $redirectTarget,
                         'message' => 'Proceeding to KSR GURU JI PAY...'
                     ]);
                 }
             }
 
-            // If COD, complete immediately
+            // If COD, complete immediately (and create KSR PAY COD tracking row non-blockingly)
             $codTxId = 'COD' . date('YmdHis') . rand(100, 999);
             $stmt = $pdo->prepare("UPDATE orders SET transaction_id = ? WHERE id = ?");
             $stmt->execute([$codTxId, $orderId]);
 
             $stmt = $pdo->prepare("UPDATE payments SET transaction_id = ? WHERE order_id = ?");
             $stmt->execute([$codTxId, $orderId]);
-
-            // Guests need to be able to follow their COD order too.
-            if (!isset($_SESSION['ksr_guest_orders']) || !is_array($_SESSION['ksr_guest_orders'])) {
-                $_SESSION['ksr_guest_orders'] = [];
-            }
-            $_SESSION['ksr_guest_orders'][] = $orderId;
 
             // Clear cart only after COD order is fully committed
             $_SESSION['cart'] = [];

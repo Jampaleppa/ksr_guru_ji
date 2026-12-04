@@ -30,6 +30,94 @@ class Database
                 \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
                 \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC
             ]);
+            $this->bootstrapSqlite();
+        }
+    }
+
+    private function bootstrapSqlite(): void
+    {
+        try {
+            $this->pdo->exec('PRAGMA busy_timeout=5000;');
+            if (method_exists($this->pdo, 'sqliteCreateFunction')) {
+                $this->pdo->sqliteCreateFunction('NOW', fn() => date('Y-m-d H:i:s'), 0);
+                $this->pdo->sqliteCreateFunction('CURDATE', fn() => date('Y-m-d'), 0);
+            }
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_chat_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uuid TEXT NOT NULL UNIQUE,
+                user_id INTEGER DEFAULT NULL,
+                session_token TEXT NOT NULL,
+                category TEXT DEFAULT 'general',
+                title TEXT DEFAULT 'New Conversation',
+                status TEXT DEFAULT 'active',
+                message_count INTEGER NOT NULL DEFAULT 0,
+                metadata TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tokens_used INTEGER DEFAULT 0,
+                model_used TEXT DEFAULT 'builtin',
+                confidence REAL DEFAULT NULL,
+                feedback TEXT DEFAULT NULL,
+                metadata TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_knowledge_base (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT DEFAULT 'general',
+                question TEXT NOT NULL,
+                keywords TEXT DEFAULT '',
+                answer TEXT NOT NULL,
+                priority INTEGER DEFAULT 1,
+                usage_count INTEGER DEFAULT 0,
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_api_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                method TEXT,
+                endpoint TEXT,
+                response_code INTEGER,
+                response_ms INTEGER,
+                ip_address TEXT,
+                user_agent TEXT,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_search_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER DEFAULT NULL,
+                query TEXT NOT NULL,
+                search_type TEXT DEFAULT 'text',
+                category TEXT DEFAULT NULL,
+                results_count INTEGER DEFAULT 0,
+                ip_address TEXT DEFAULT NULL,
+                user_agent TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_search_keywords (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                keyword TEXT NOT NULL UNIQUE,
+                search_count INTEGER DEFAULT 1,
+                updated_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_support_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_number TEXT NOT NULL UNIQUE,
+                user_id INTEGER DEFAULT NULL,
+                subject TEXT NOT NULL,
+                description TEXT NOT NULL,
+                category TEXT DEFAULT 'general',
+                priority TEXT DEFAULT 'medium',
+                status TEXT DEFAULT 'open',
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+        } catch (\Throwable $e) {
+            error_log('AI SQLite bootstrap error: ' . $e->getMessage());
         }
     }
 
@@ -119,6 +207,13 @@ class Database
     /** Check if a table exists */
     public function tableExists(string $table): bool
     {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $result = $this->fetchOne(
+                "SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'table' AND name = ?",
+                [$table]
+            );
+            return ($result['cnt'] ?? 0) > 0;
+        }
         $result = $this->fetchOne(
             "SELECT COUNT(*) as cnt FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
             [$this->config['name'], $table]

@@ -38,27 +38,28 @@ return [
         'openai_model'    => 'gpt-4o-mini',
         'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
 
-        // Google Gemini (primary provider)
-        'gemini_api_key'  => 'AIzaSyA7ZeHIhh7k5eHkDK2fPd6i4nkiw8qI08E',
-        'gemini_model'    => 'gemini-3.5-flash',
+        // Google Gemini (primary provider — free tier supported via Google AI Studio key)
+        // Set GEMINI_API_KEY in environment/.env or Admin -> Settings -> AI & Gemini
+        'gemini_api_key'  => getenv('GEMINI_API_KEY') ?: '',
+        'gemini_model'    => 'gemini-2.5-flash',
         'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models/',
-        // Models are tried top-down; deprecated 2.x models are excluded because
-        // Google returned 404 "no longer available to new users" for them.
+        // Models are tried top-down; includes current free-tier Gemini Flash & Flash-Lite models.
         'gemini_models'   => [
-            'gemini-3.5-flash'     => 'Gemini 3.5 Flash (recommended)',
-            'gemini-3-flash-preview' => 'Gemini 3 Flash (preview)',
-            'gemini-flash-latest'  => 'Gemini Flash Latest',
-            'gemini-flash-lite-latest' => 'Gemini Flash Lite (fastest)',
-            'gemini-3.1-flash-lite' => 'Gemini 3.1 Flash Lite (preview)',
-            'gemini-3.1-pro-preview'=> 'Gemini 3.1 Pro (most capable)',
+            'gemini-2.5-flash'         => 'Gemini 2.5 Flash (Free Tier Recommended)',
+            'gemini-2.5-flash-lite'    => 'Gemini 2.5 Flash-Lite (Fastest Free Tier)',
+            'gemini-flash-latest'      => 'Gemini Flash Latest',
+            'gemini-flash-lite-latest' => 'Gemini Flash Lite Latest',
+            'gemini-3-flash-preview'   => 'Gemini 3 Flash (Preview)',
+            'gemini-3.5-flash-lite'    => 'Gemini 3.5 Flash-Lite',
         ],
         'gemini_fallback_chain' => [
-            'gemini-3.5-flash',
-            'gemini-3-flash-preview',
+            'gemini-2.5-flash',
+            'gemini-2.5-flash-lite',
             'gemini-flash-latest',
             'gemini-flash-lite-latest',
+            'gemini-3-flash-preview',
         ],
-        'gemini_timeout'  => 45,   // seconds — allows multimodal/long answers
+        'gemini_timeout'  => 30,   // seconds — allows multimodal/long answers
 
         // OCR
         'tesseract_path'  => 'C:\\Program Files\\Tesseract-OCR\\tesseract.exe',

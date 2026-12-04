@@ -28,7 +28,7 @@ if (!$sec->validateCSRFToken($token)) {
 
 $paymentId = trim($_POST['payment_id'] ?? '');
 $reason    = trim($_POST['reason'] ?? 'Marked failed by admin');
-$adminId   = (int)$_SESSION['user_id'];
+$adminId   = SecurityManager::getActiveUserId();
 
 if ($paymentId === '') {
     http_response_code(400);

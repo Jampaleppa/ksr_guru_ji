@@ -52,7 +52,7 @@ delivery_layout('Alerts', 'notifications', function () {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
     let AGENT = <?= json_encode(DELIVERY_ROSTER[0]['code']) ?>;
 

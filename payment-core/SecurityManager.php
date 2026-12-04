@@ -12,6 +12,8 @@ class SecurityManager
     private const ALLOWED_ORIGINS = [
         'https://ksrguruji.vercel.app',
         'https://ksrguruji-3rpi.vercel.app',
+        'https://ksr-guru-ji.netlify.app',
+        'https://ksr-guru-ji.pages.dev',
         'http://localhost',
         'http://localhost:80',
         'http://localhost:8090',
@@ -25,8 +27,53 @@ class SecurityManager
     /** Whether the active PHP session belongs to an admin or super_admin. */
     public static function isAdminSession(): bool
     {
-        return !empty($_SESSION['user_id'])
-            && in_array($_SESSION['role'] ?? '', self::ADMIN_ROLES, true);
+        $role = (string)($_SESSION['role'] ?? $_SESSION['user_role'] ?? '');
+        return (!empty($_SESSION['user_id']) || !empty($_SESSION['admin_auth_id']))
+            && in_array($role, self::ADMIN_ROLES, true);
+    }
+
+    /** Return active user id (0 for guest). */
+    public static function getActiveUserId(): int
+    {
+        return (int)($_SESSION['user_id'] ?? 0);
+    }
+
+    /** Check if current session belongs to a logged-in user or owns the guest order. */
+    public static function hasSessionUserOrGuestOrder(int $orderId = 0): bool
+    {
+        if (!empty($_SESSION['user_id']) || self::isAdminSession()) {
+            return true;
+        }
+        $guestOrders = array_values(array_filter(
+            array_map('intval', (array)($_SESSION['ksr_guest_orders'] ?? [])),
+            static fn(int $id): bool => $id > 0
+        ));
+        if ($orderId > 0) {
+            return in_array($orderId, $guestOrders, true);
+        }
+        return !empty($guestOrders);
+    }
+
+    /** Verify current session owns the given order (via user_id, guest session, or admin). */
+    public static function canAccessOrder(\PDO $pdo, int $orderId): bool
+    {
+        if ($orderId < 1) {
+            return false;
+        }
+        if (self::isAdminSession()) {
+            return true;
+        }
+        $userId = self::getActiveUserId();
+        $guestOrders = array_map('intval', (array)($_SESSION['ksr_guest_orders'] ?? []));
+        if ($userId > 0) {
+            $stmt = $pdo->prepare("SELECT user_id FROM orders WHERE id = ? LIMIT 1");
+            $stmt->execute([$orderId]);
+            $owner = $stmt->fetchColumn();
+            if ($owner !== false && ($owner !== null && (int)$owner === $userId || in_array($orderId, $guestOrders, true))) {
+                return true;
+            }
+        }
+        return in_array($orderId, $guestOrders, true);
     }
 
     /** Ensure an admin/super_admin session for HTML pages, redirecting otherwise. */

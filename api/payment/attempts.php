@@ -7,15 +7,17 @@ header('Cache-Control: no-store');
 
 require_once dirname(__DIR__, 2) . '/payment-core/bootstrap.php';
 
+use KsrPay\SecurityManager;
+
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
+if (!SecurityManager::hasSessionUserOrGuestOrder()) {
     http_response_code(401);
     echo json_encode(['success' => false, 'error' => 'Authentication required.']);
     exit;
 }
 
 $paymentId = trim($_GET['pid'] ?? '');
-$userId    = (int)$_SESSION['user_id'];
+$userId    = SecurityManager::getActiveUserId();
 
 if ($paymentId === '') {
     http_response_code(400);
@@ -24,15 +26,21 @@ if ($paymentId === '') {
 }
 
 try {
-    // Verify ownership
+    // Verify ownership (supports logged-in owner and guest checkout session)
     $ownerStmt = $pdo->prepare(
-        "SELECT pt.id FROM payment_transactions pt
+        "SELECT pt.id, pt.order_id, pt.user_id, o.user_id AS order_user_id
+           FROM payment_transactions pt
            JOIN orders o ON o.id = pt.order_id
-          WHERE pt.payment_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+          WHERE pt.payment_id = ?
           LIMIT 1"
     );
-    $ownerStmt->execute([$paymentId, $userId, $userId]);
-    $ptId = $ownerStmt->fetchColumn();
+    $ownerStmt->execute([$paymentId]);
+    $row = $ownerStmt->fetch(PDO::FETCH_ASSOC);
+    $ownsRow = $row && (
+        ($userId > 0 && ((int)($row['user_id'] ?? 0) === $userId || (int)($row['order_user_id'] ?? 0) === $userId))
+        || SecurityManager::canAccessOrder($pdo, (int)($row['order_id'] ?? 0))
+    );
+    $ptId = $ownsRow ? (int)$row['id'] : 0;
 
     if (!$ptId) {
         http_response_code(404);

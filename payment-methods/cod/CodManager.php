@@ -99,14 +99,15 @@ class CodManager
         $discrepancy = $collectedAmountPaise - $expected;
         $status = ($discrepancy === 0) ? 'cod_collected' : 'cod_discrepancy';
 
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
         $upd = $this->pdo->prepare(
             "UPDATE cod_collections
                 SET collected_amount_paise = ?,
                     discrepancy_paise      = ?,
                     collection_status      = ?,
                     otp_verified           = 1,
-                    collected_at           = NOW(),
-                    delivered_at           = NOW(),
+                    collected_at           = {$nowSql},
+                    delivered_at           = {$nowSql},
                     collection_notes       = ?
               WHERE id = ?"
         );
@@ -159,10 +160,14 @@ class CodManager
         $discrepancy = $receivedAmountPaise - $collected;
         $status = ($discrepancy === 0) ? 'completed' : 'discrepancy';
 
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite')
+            ? "datetime('now')"
+            : 'NOW()';
+
         $ins = $this->pdo->prepare(
             "INSERT INTO cod_handovers
                 (cod_collection_id, delivery_partner_id, received_by_admin_id, expected_amount_paise, received_amount_paise, discrepancy_paise, handover_status, handover_notes, handover_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, {$nowSql})"
         );
         $ins->execute([
             $codCollectionId,

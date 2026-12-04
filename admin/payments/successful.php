@@ -51,8 +51,11 @@ $listStmt->execute($params);
 $rows = $listStmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Totals
+$todayDate = date('Y-m-d');
 $totalPaise = (int)$pdo->query("SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected')")->fetchColumn();
-$todayPaise = (int)$pdo->query("SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected') AND DATE(verified_at)=CURDATE()")->fetchColumn();
+$todayStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected') AND DATE(verified_at)=?");
+$todayStmt->execute([$todayDate]);
+$todayPaise = (int)$todayStmt->fetchColumn();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -84,7 +87,7 @@ tr:hover{background:#f9fdf5}
 </style>
 </head>
 <body>
-<?php if (file_exists(__DIR__ . '/../../global-header.php')) include __DIR__ . '/../../global-header.php'; ?>
+<?php require_once __DIR__ . '/../inc/payments_nav.php'; ?>
 <div class="admin-wrap">
   <div class="nav-links">
     <a href="/admin/payments/dashboard.php">← Dashboard</a>

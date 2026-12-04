@@ -84,8 +84,9 @@ class RefundManager
     /** Admin approves a refund request. */
     public function approveRefund(int $refundId, int $adminId): bool
     {
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
         $stmt = $this->pdo->prepare(
-            "UPDATE payment_refunds SET status = 'approved', approved_by = ?, approved_at = NOW()
+            "UPDATE payment_refunds SET status = 'approved', approved_by = ?, approved_at = {$nowSql}
              WHERE id = ? AND status = 'pending'"
         );
         $stmt->execute([$adminId, $refundId]);
@@ -133,9 +134,10 @@ class RefundManager
         ?string $providerRefundId = null,
         ?string $bankRef          = null
     ): bool {
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
         $stmt = $this->pdo->prepare(
             "UPDATE payment_refunds
-             SET status = 'completed', completed_at = NOW(),
+             SET status = 'completed', completed_at = {$nowSql},
                  provider_refund_id = ?, bank_ref = ?,
                  approved_by = COALESCE(approved_by, ?)
              WHERE id = ? AND status IN ('approved','processing')"

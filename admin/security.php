@@ -35,10 +35,22 @@ $summaryFailed  = 0;
 $summarySessions = 0;
 
 try {
-    // Summary cards
-    $summaryLogins  = (int) $pdo->query("SELECT COUNT(*) FROM audit_logs WHERE DATE(created_at)=CURDATE()")->fetchColumn();
-    $summaryFailed  = (int) $pdo->query("SELECT COUNT(*) FROM audit_logs WHERE action LIKE '%fail%' AND created_at > DATE_SUB(NOW(), INTERVAL 24 HOUR)")->fetchColumn();
-    $summarySessions = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE last_login_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)")->fetchColumn();
+    // Summary cards (portable across MySQL & SQLite)
+    $todayDate = date('Y-m-d');
+    $ago24h    = date('Y-m-d H:i:s', time() - 86400);
+    $ago1h     = date('Y-m-d H:i:s', time() - 3600);
+
+    $stmtL = $pdo->prepare("SELECT COUNT(*) FROM audit_logs WHERE DATE(created_at) = ?");
+    $stmtL->execute([$todayDate]);
+    $summaryLogins = (int) $stmtL->fetchColumn();
+
+    $stmtF = $pdo->prepare("SELECT COUNT(*) FROM audit_logs WHERE action LIKE '%fail%' AND created_at > ?");
+    $stmtF->execute([$ago24h]);
+    $summaryFailed = (int) $stmtF->fetchColumn();
+
+    $stmtS = $pdo->prepare("SELECT COUNT(*) FROM users WHERE last_login_at > ?");
+    $stmtS->execute([$ago1h]);
+    $summarySessions = (int) $stmtS->fetchColumn();
 
     // Build filter
     $where = '';

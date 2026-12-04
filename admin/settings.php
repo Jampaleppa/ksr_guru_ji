@@ -42,8 +42,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
 
     try {
         $stmt = $pdo->prepare($settingsUpsertSql);
+        if (!empty($_POST['clear_gemini_api_key'])) {
+            $stmt->execute(['gemini_api_key', '', $category, $nowTs]);
+        }
         foreach ($settings as $key => $value) {
             if ($key === 'whatsapp_access_token') {
+                continue;
+            }
+            if ($key === 'gemini_api_key' && trim((string)$value) === '') {
                 continue;
             }
             $value = settings_encode_value($value);
@@ -113,6 +119,9 @@ try {
     $allSettings = [];
 }
 unset($allSettings['integrations']['whatsapp_access_token']);
+$savedGeminiKeyPresent = !empty($allSettings['integrations']['gemini_api_key']);
+unset($allSettings['integrations']['gemini_api_key']);
+$envGeminiKeyPresent = trim((string)getenv('GEMINI_API_KEY')) !== '';
 
 // Merge with defaults for active tab
 $defaults = getDefaultSettings($activeTab);
@@ -1489,6 +1498,45 @@ if (isset($_GET['err'])) $error = $_GET['err'];
                                     <input type="text" name="settings[whatsapp_otp_template_language]" class="form-control"
                                         value="<?= htmlspecialchars($currentSettings['whatsapp_otp_template_language'] ?? 'en_US') ?>"
                                         placeholder="e.g. en_US">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="notification-category" style="margin-bottom:24px;">
+                            <h3 style="border-bottom:2px solid var(--border-light); padding-bottom:8px; margin-bottom:16px; color:var(--accent); display:flex; align-items:center; gap:8px;">
+                                <i class="fas fa-robot"></i> KSR GURU JI Gemini AI (Free Tier Support)
+                            </h3>
+                            <div role="status" style="padding:12px 14px;margin-bottom:16px;border:1px solid <?= ($envGeminiKeyPresent || $savedGeminiKeyPresent) ? '#86efac' : '#fcd34d' ?>;background:<?= ($envGeminiKeyPresent || $savedGeminiKeyPresent) ? '#f0fdf4' : '#fffbeb' ?>;color:#334155;border-radius:8px;font-size:0.9rem;">
+                                <strong>Gemini AI Status:</strong>
+                                <?php if ($envGeminiKeyPresent): ?>
+                                    Active via server environment variable <code>GEMINI_API_KEY</code>.
+                                <?php elseif ($savedGeminiKeyPresent): ?>
+                                    Active via saved Store Settings key (Free Tier models).
+                                <?php else: ?>
+                                    Running in built-in Live Catalog + Order Lookup Support Fallback Mode. Paste a free Google AI Studio key below to enable live Gemini responses.
+                                <?php endif; ?>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Gemini API Key (Free Tier)</label>
+                                    <input type="password" name="settings[gemini_api_key]" class="form-control" autocomplete="new-password"
+                                        value=""
+                                        placeholder="<?= $savedGeminiKeyPresent ? 'Saved in database (leave blank to keep current key)' : 'AIzaSy... (from aistudio.google.com)' ?>">
+                                    <?php if ($savedGeminiKeyPresent): ?>
+                                        <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:0.8rem;font-weight:500;">
+                                            <input type="checkbox" name="clear_gemini_api_key" value="1"> Clear saved database key
+                                        </label>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="form-group">
+                                    <label>Preferred Gemini Model (Free Tier)</label>
+                                    <?php $selModel = $currentSettings['gemini_model'] ?? 'gemini-2.5-flash'; ?>
+                                    <select name="settings[gemini_model]" class="form-control">
+                                        <option value="gemini-2.5-flash" <?= $selModel === 'gemini-2.5-flash' ? 'selected' : '' ?>>gemini-2.5-flash (Recommended)</option>
+                                        <option value="gemini-2.5-flash-lite" <?= $selModel === 'gemini-2.5-flash-lite' ? 'selected' : '' ?>>gemini-2.5-flash-lite (Fastest)</option>
+                                        <option value="gemini-3-flash-preview" <?= $selModel === 'gemini-3-flash-preview' ? 'selected' : '' ?>>gemini-3-flash-preview</option>
+                                        <option value="gemini-flash-latest" <?= $selModel === 'gemini-flash-latest' ? 'selected' : '' ?>>gemini-flash-latest</option>
+                                    </select>
                                 </div>
                             </div>
                         </div>

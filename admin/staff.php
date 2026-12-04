@@ -38,7 +38,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $error = 'Email already registered.';
                 } else {
                     $hash = password_hash($password, PASSWORD_DEFAULT);
-                    $pdo->prepare("INSERT INTO users (name, email, password, role, status, created_at) VALUES (?, ?, ?, ?, 1, NOW())")
+                    $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+                    $pdo->prepare("INSERT INTO users (name, email, password, role, status, created_at) VALUES (?, ?, ?, ?, 1, {$nowSql})")
                         ->execute([$name, $email, $hash, $role]);
                     $message = "Staff member '{$name}' added successfully.";
                 }

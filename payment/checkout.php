@@ -7,31 +7,38 @@ use KsrPay\AmountCalculator;
 use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/')); exit;
-}
 
-$userId  = (int)$_SESSION['user_id'];
+$userId  = SecurityManager::getActiveUserId();
 $orderId = (int)($_GET['oid'] ?? 0);
 
 if ($orderId < 1) { header('Location: /'); exit; }
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    if ($userId < 1) {
+        header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/')); exit;
+    }
+    header('Location: /'); exit;
+}
 
-// Load order with server-side ownership check
+// Load order (ownership verified)
 $oStmt = $pdo->prepare(
     "SELECT o.*, u.name AS customer_name, u.email AS customer_email
      FROM orders o
      LEFT JOIN users u ON u.id = o.user_id
-     WHERE o.id = ? AND o.user_id = ?
+     WHERE o.id = ?
      LIMIT 1"
 );
-$oStmt->execute([$orderId, $userId]);
+$oStmt->execute([$orderId]);
 $order = $oStmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$order) { header('Location: /'); exit; }
 
 // Block checkout if already paid
 if (in_array($order['payment_status'], ['paid', 'cod_collected', 'success'], true)) {
-    header('Location: /payment/payment_success.php?oid=' . $orderId); exit;
+    $ptLookup = $pdo->prepare("SELECT payment_id FROM payment_transactions WHERE order_id = ? ORDER BY id DESC LIMIT 1");
+    $ptLookup->execute([$orderId]);
+    $foundPid = (string)($ptLookup->fetchColumn() ?: '');
+    $qs = $foundPid !== '' ? ('pid=' . urlencode($foundPid) . '&oid=' . $orderId) : ('oid=' . $orderId);
+    header('Location: /payment/payment_success.php?' . $qs); exit;
 }
 
 // Load order items

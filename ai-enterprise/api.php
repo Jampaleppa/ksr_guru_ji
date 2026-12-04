@@ -9,22 +9,22 @@ header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Session-Token');
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
 
 // ── Bootstrap ────────────────────────────────────────────────
-require_once __DIR__ . '/app/Core/Database.php';
-require_once __DIR__ . '/app/AI/ChatEngine.php';
-require_once __DIR__ . '/app/AI/SearchEngine.php';
+require_once __DIR__ . '/app/Database.php';
+require_once __DIR__ . '/app/ChatEngine.php';
+require_once __DIR__ . '/app/SearchEngine.php';
 
 use App\Core\Database;
 use App\AI\ChatEngine;
 use App\AI\SearchEngine;
 
 // Start session
-if (session_status() === PHP_SESSION_NONE) {
+if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
     session_start();
 }
 
@@ -33,20 +33,24 @@ function checkRateLimit(string $ip, int $maxRequests = 100, int $window = 60): b
 {
     $cacheDir = __DIR__ . '/storage/cache/';
     if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
+    if (!is_dir($cacheDir) || !is_writable($cacheDir)) {
+        $cacheDir = rtrim(sys_get_temp_dir(), '/\\') . '/ksr_ai_cache/';
+        if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
+    }
 
     $file = $cacheDir . 'rate_' . md5($ip) . '.json';
     $now = time();
 
     $data = [];
     if (file_exists($file)) {
-        $data = json_decode(file_get_contents($file), true) ?: [];
+        $data = json_decode((string) @file_get_contents($file), true) ?: [];
     }
 
     // Clean old entries
     $data = array_filter($data, fn($t) => ($now - $t) < $window);
     $data[] = $now;
 
-    file_put_contents($file, json_encode($data));
+    @file_put_contents($file, json_encode($data));
 
     return count($data) <= $maxRequests;
 }
@@ -311,7 +315,7 @@ try {
                 // DB not available
             }
 
-            $aiConfig = (require __DIR__ . '/config/app.php')['ai'] ?? [];
+            $aiConfig = (require __DIR__ . '/app.php')['ai'] ?? [];
 
             jsonResponse([
                 'success'   => true,
@@ -332,7 +336,7 @@ try {
 
         // ── List AI Models ───────────────────────────────────
         case 'models':
-            $aiConfig = (require __DIR__ . '/config/app.php')['ai'] ?? [];
+            $aiConfig = (require __DIR__ . '/app.php')['ai'] ?? [];
             $models = [];
             foreach (($aiConfig['gemini_models'] ?? []) as $id => $label) {
                 $models[] = ['id' => $id, 'label' => $label, 'provider' => 'gemini'];
@@ -353,7 +357,7 @@ try {
 
             try {
                 $db = Database::getInstance();
-                $schema = file_get_contents(__DIR__ . '/database/schema.sql');
+                $schema = file_get_contents(__DIR__ . '/schema.sql');
 
                 // Split by semicolons and execute each statement
                 $statements = array_filter(

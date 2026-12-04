@@ -16,9 +16,12 @@ class IdempotencyManager
      */
     public function check(string $key): ?int
     {
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite')
+            ? "datetime('now')"
+            : 'NOW()';
         $stmt = $this->pdo->prepare(
             "SELECT payment_transaction_id FROM payment_idempotency_keys
-             WHERE idempotency_key = ? AND expires_at > NOW()
+             WHERE idempotency_key = ? AND expires_at > {$nowSql}
              LIMIT 1"
         );
         $stmt->execute([$key]);
@@ -55,7 +58,10 @@ class IdempotencyManager
     /** Delete expired keys (run via cron or admin). */
     public function purgeExpired(): int
     {
-        $stmt = $this->pdo->prepare("DELETE FROM payment_idempotency_keys WHERE expires_at < NOW()");
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite')
+            ? "datetime('now')"
+            : 'NOW()';
+        $stmt = $this->pdo->prepare("DELETE FROM payment_idempotency_keys WHERE expires_at < {$nowSql}");
         $stmt->execute();
         return $stmt->rowCount();
     }

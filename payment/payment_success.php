@@ -4,25 +4,35 @@ declare(strict_types=1);
 require_once __DIR__ . '/../payment-core/bootstrap.php';
 
 use KsrPay\AmountCalculator;
+use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
 
 $paymentId = trim($_GET['pid'] ?? '');
+$orderIdParam = (int)($_GET['oid'] ?? 0);
+if ($paymentId === '' && $orderIdParam > 0) {
+    $lk = $pdo->prepare("SELECT payment_id FROM payment_transactions WHERE order_id = ? AND status IN ('success','cod_collected') ORDER BY id DESC LIMIT 1");
+    $lk->execute([$orderIdParam]);
+    $paymentId = (string)($lk->fetchColumn() ?: '');
+}
 if ($paymentId === '') { header('Location: /'); exit; }
 
 $stmt = $pdo->prepare(
-    "SELECT pt.*, o.order_number, o.created_at AS order_date
+    "SELECT pt.*, o.order_number, o.created_at AS order_date, o.user_id AS order_user_id
      FROM payment_transactions pt
      JOIN orders o ON o.id = pt.order_id
-     WHERE pt.payment_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+     WHERE pt.payment_id = ?
      AND pt.status IN ('success','cod_collected')
      LIMIT 1"
 );
-$stmt->execute([$paymentId, (int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
+$stmt->execute([$paymentId]);
 $payment = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$payment) { header('Location: /payment/payment_status.php?pid=' . urlencode($paymentId)); exit; }
+if (!SecurityManager::canAccessOrder($pdo, (int)$payment['order_id'])) {
+    if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
+    header('Location: /'); exit;
+}
 
 $calc     = new AmountCalculator();
 $amount   = $calc->formatINR((int)$payment['amount_paise']);

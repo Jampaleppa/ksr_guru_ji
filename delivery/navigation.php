@@ -85,7 +85,7 @@ delivery_layout('Navigation', 'navigation', function () use ($order, $mapsUrl) {
             <div class="dp-empty"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</div>
         </div>
     </section>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
 // Load active orders
 fetch('api.php?action=orders&scope=mine&status=accepted,picked,out')

@@ -9,13 +9,8 @@ use KsrPay\AuditLogger;
 
 header('Content-Type: application/json');
 
-// ── Auth ─────────────────────────────────────────────────────────────────────
+// ── Auth (logged-in user or session guest order) ─────────────────────────────
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'message' => 'Please log in.']);
-    exit;
-}
 
 // ── POST only ─────────────────────────────────────────────────────────────────
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -24,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$userId = (int)$_SESSION['user_id'];
+$userId = SecurityManager::getActiveUserId();
 $sec    = new SecurityManager();
 
 // ── CSRF ─────────────────────────────────────────────────────────────────────
@@ -44,6 +39,11 @@ if ($paymentId === '' || $orderId < 1 || $utr === '') {
     echo json_encode(['success' => false, 'message' => 'Missing required fields.']);
     exit;
 }
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    http_response_code($userId > 0 ? 403 : 401);
+    echo json_encode(['success' => false, 'message' => $userId > 0 ? 'Access denied.' : 'Please log in.']);
+    exit;
+}
 
 // Validate UTR format: 10–22 alphanumeric
 if (!preg_match('/^[A-Z0-9]{10,22}$/', $utr)) {
@@ -58,15 +58,15 @@ if (!$sec->rateLimitCheck($rlKey, 3, 3600)) {
     exit;
 }
 
-// ── Load payment row (verify ownership) ──────────────────────────────────────
+// ── Load payment row (ownership verified above) ───────────────────────────────
 $ptStmt = $pdo->prepare(
     "SELECT pt.id, pt.status, pt.order_id, pt.amount_paise
      FROM payment_transactions pt
      JOIN orders o ON o.id = pt.order_id
-     WHERE pt.payment_id = ? AND pt.order_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+     WHERE pt.payment_id = ? AND pt.order_id = ?
      LIMIT 1"
 );
-$ptStmt->execute([$paymentId, $orderId, $userId, $userId]);
+$ptStmt->execute([$paymentId, $orderId]);
 $payment = $ptStmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$payment) {
@@ -104,24 +104,36 @@ if (!paymentStatusCanTransition($currentStatus, 'upi_awaiting')) {
 
 // ── Update payment_transactions ───────────────────────────────────────────────
 try {
+    $nowSql = ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
     $pdo->beginTransaction();
 
     // Store the unverified UTR
     $pdo->prepare(
-        "UPDATE payment_transactions SET customer_utr = ?, updated_at = NOW() WHERE payment_id = ?"
+        "UPDATE payment_transactions SET customer_utr = ?, updated_at = {$nowSql} WHERE payment_id = ?"
     )->execute([$utr, $paymentId]);
+
+    // Sync order & legacy payments row cleanly when present
+    try {
+        $pdo->prepare(
+            "UPDATE orders SET transaction_id = ?, payment_status = 'upi_awaiting' WHERE id = ? AND status NOT IN ('delivered', 'cancelled')"
+        )->execute([$utr, $orderId]);
+        $pdo->prepare(
+            "UPDATE payments SET transaction_id = ?, gateway_payment_id = ?, status = 'upi_awaiting' WHERE order_id = ?"
+        )->execute([$utr, $utr, $orderId]);
+    } catch (\Throwable $ignore) {
+    }
 
     // Insert into payment_references
     $pdo->prepare(
         "INSERT INTO payment_references (payment_transaction_id, ref_type, ref_value, submitted_by, source)
          VALUES (?, 'customer_utr', ?, ?, 'customer')"
-    )->execute([(int)$payment['id'], $utr, $userId]);
+    )->execute([(int)$payment['id'], $utr, $userId > 0 ? $userId : null]);
 
     // Transition status
     $stateMachine = new PaymentStateMachine($pdo, new AuditLogger($pdo));
     $transitioned = $stateMachine->transition($paymentId, 'upi_awaiting', [
         'actor_type' => 'customer',
-        'actor_id'   => $userId,
+        'actor_id'   => $userId > 0 ? $userId : null,
         'notes'      => "Customer submitted UTR: {$utr}",
     ]);
 

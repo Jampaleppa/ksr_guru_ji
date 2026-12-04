@@ -17,17 +17,18 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'error' => 'Authentication required.']); exit;
-}
 
 $body = json_decode(file_get_contents('php://input'), true) ?? $_POST;
 
 $orderId        = (int)($body['order_id']        ?? 0);
 $method         = trim($body['payment_method']   ?? '');
 $idempotencyKey = trim($body['idempotency_key']  ?? '');
-$userId         = (int)$_SESSION['user_id'];
+$userId         = SecurityManager::getActiveUserId();
+
+if ($userId < 1 && !SecurityManager::canAccessOrder($pdo, $orderId)) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'error' => 'Authentication required.']); exit;
+}
 
 if ($orderId < 1 || $method === '') {
     echo json_encode(['success' => false, 'error' => 'order_id and payment_method are required.']); exit;

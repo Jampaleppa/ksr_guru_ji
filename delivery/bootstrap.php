@@ -13,6 +13,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../includes/invoice_helper.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -253,15 +254,51 @@ function delivery_notify_user(int $userId, string $title, string $message, strin
         return 0;
     }
     try {
-        $stmt = delivery_db()->prepare(
-            'INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
-             VALUES (?, ?, ?, ?, 0, NOW())'
+        $pdo = delivery_db();
+        $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+        $stmt = $pdo->prepare(
+            "INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
+             VALUES (?, ?, ?, ?, 0, {$nowSql})"
         );
         $stmt->execute([$userId, $title, $message, $type]);
-        return (int) delivery_db()->lastInsertId();
+        return (int) $pdo->lastInsertId();
     } catch (Throwable $e) {
         error_log('delivery_notify_user: ' . $e->getMessage());
         return 0;
+    }
+}
+
+function delivery_ensure_whatsapp_logs_table(PDO $pdo): void
+{
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+    try {
+        $isSqlite = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite');
+        if ($isSqlite) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS whatsapp_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient TEXT NOT NULL DEFAULT '',
+                template TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'sent',
+                response_payload TEXT,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+        } else {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS whatsapp_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                recipient VARCHAR(40) NOT NULL DEFAULT '',
+                template VARCHAR(100) NOT NULL DEFAULT '',
+                message TEXT NOT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'sent',
+                response_payload TEXT DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        }
+    } catch (Throwable $ignore) {
     }
 }
 
@@ -280,13 +317,16 @@ function delivery_send_whatsapp(string $phone, string $message, string $template
         return ['ok' => false, 'mode' => 'none', 'error' => 'invalid number'];
     }
 
+    $pdo   = delivery_db();
+    delivery_ensure_whatsapp_logs_table($pdo);
+
     $ok    = false;
     $mode  = 'log';
     $error = '';
 
     try {
         require_once __DIR__ . '/../admin/inc/whatsapp/WhatsAppFactory.php';
-        $provider = WhatsAppFactory::make(delivery_db());
+        $provider = WhatsAppFactory::make($pdo);
         $mode     = $provider->name();
         $ok       = (bool) $provider->sendMessage($wa, $message);
         if (!$ok) {
@@ -299,7 +339,7 @@ function delivery_send_whatsapp(string $phone, string $message, string $template
     }
 
     try {
-        $stmt = delivery_db()->prepare(
+        $stmt = $pdo->prepare(
             'INSERT INTO whatsapp_logs (recipient, template, message, status, response_payload)
              VALUES (?, ?, ?, ?, ?)'
         );
@@ -386,6 +426,63 @@ function delivery_new_order_message(array $order): string
     ]);
 }
 
+/**
+ * Broadcast real-time WhatsApp & in-app alerts to delivery boys when a new order is placed.
+ */
+function delivery_notify_new_order(PDO $pdo, int $orderId): array
+{
+    if ($orderId <= 0) {
+        return ['notified' => 0, 'whatsapp' => []];
+    }
+    $st = $pdo->prepare('SELECT * FROM orders WHERE id = ? LIMIT 1');
+    $st->execute([$orderId]);
+    $order = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$order) {
+        return ['notified' => 0, 'whatsapp' => []];
+    }
+
+    $invoiceUrl = function_exists('ksr_invoice_url') ? ksr_invoice_url($order, true) : '';
+    $msg = delivery_new_order_message($order)
+        . "\nOrder Link: /delivery/order.php?id=" . $orderId
+        . ($invoiceUrl !== '' ? "\nInvoice Copy: " . $invoiceUrl : '');
+
+    // In-app notifications for all delivery users
+    $notified = 0;
+    $phones = [];
+    foreach (DELIVERY_ROSTER as $boy) {
+        $tail = substr((string) preg_replace('/\D+/', '', $boy['phone']), -10);
+        if (strlen($tail) === 10) {
+            $phones[$tail] = $boy['phone'];
+        }
+    }
+
+    try {
+        $agents = $pdo->query("SELECT id, phone FROM users WHERE role IN ('delivery','delivery_boy')")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($agents as $ag) {
+            $aid = (int) ($ag['id'] ?? 0);
+            if ($aid > 0) {
+                $notified += delivery_notify_user(
+                    $aid,
+                    'New Order: ' . ($order['order_number'] ?? ('#' . $orderId)),
+                    '₹' . number_format((float) ($order['total'] ?? 0), 2) . ' (' . strtoupper((string) ($order['payment_method'] ?? 'cod')) . ') — ' . ($order['name'] ?? 'Customer'),
+                    'new_order'
+                ) > 0 ? 1 : 0;
+            }
+            $apTail = substr((string) preg_replace('/\D+/', '', (string) ($ag['phone'] ?? '')), -10);
+            if (strlen($apTail) === 10) {
+                $phones[$apTail] = (string) $ag['phone'];
+            }
+        }
+    } catch (Throwable $ignore) {
+    }
+
+    $waResults = [];
+    foreach ($phones as $ph) {
+        $waResults[$ph] = delivery_send_whatsapp($ph, $msg, 'new_order_delivery_alert');
+    }
+    return ['notified' => $notified, 'whatsapp' => $waResults];
+}
+
 // ------------------------------------------------------------
 // 6. Layout
 // ------------------------------------------------------------
@@ -469,7 +566,7 @@ function delivery_page_start(string $title, string $active = 'dashboard'): void
             </nav>
         </div>
         <div class="dp-toast" id="dpToast"></div>
-        <script src="js/delivery-common.js?v=1"></script>
+        <script src="delivery-common.js?v=1"></script>
     </body>
 
     </html>

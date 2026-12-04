@@ -11,11 +11,6 @@ header('Content-Type: application/json');
 header('Cache-Control: no-store');
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'message' => 'Please log in.']);
-    exit;
-}
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -26,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $raw  = file_get_contents('php://input');
 $body = ($raw !== '' && $raw !== false) ? (json_decode($raw, true) ?: $_POST) : $_POST;
 
-$userId = (int)$_SESSION['user_id'];
+$userId = SecurityManager::getActiveUserId();
 $sec    = new SecurityManager();
 
 // CSRF check
@@ -45,6 +40,11 @@ if ($paymentId === '' || $orderId < 1 || $utr === '') {
     echo json_encode(['success' => false, 'message' => 'Missing required fields.']);
     exit;
 }
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    http_response_code($userId > 0 ? 403 : 401);
+    echo json_encode(['success' => false, 'message' => $userId > 0 ? 'Access denied.' : 'Please log in.']);
+    exit;
+}
 
 // Bank reference: 6–30 alphanumeric (plus - / for NEFT/IMPS bank refs)
 if (!preg_match('/^[A-Z0-9\-\/]{6,30}$/', $utr)) {
@@ -59,17 +59,16 @@ if (!$sec->rateLimitCheck('bt_submit_' . $paymentId . '_' . $userId, 5, 3600)) {
     exit;
 }
 
-// Verify ownership & bank_transfer method
+// Verify bank_transfer method (ownership already verified above)
 $ptStmt = $pdo->prepare(
     "SELECT pt.id, pt.status, pt.order_id, pt.amount_paise
      FROM payment_transactions pt
      JOIN orders o ON o.id = pt.order_id
      WHERE pt.payment_id = ? AND pt.order_id = ?
-       AND (pt.user_id = ? OR o.user_id = ?)
        AND pt.method = 'bank_transfer'
      LIMIT 1"
 );
-$ptStmt->execute([$paymentId, $orderId, $userId, $userId]);
+$ptStmt->execute([$paymentId, $orderId]);
 $payment = $ptStmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$payment) {
@@ -143,13 +142,13 @@ try {
     $pdo->prepare(
         "INSERT INTO payment_references (payment_transaction_id, ref_type, ref_value, submitted_by, source)
          VALUES (?, 'bank_ref', ?, ?, 'customer')"
-    )->execute([(int)$payment['id'], $utr, $userId]);
+    )->execute([(int)$payment['id'], $utr, $userId > 0 ? $userId : null]);
 
     // Transition to awaiting verification (reuses awaiting admin verification state)
     $sm = new PaymentStateMachine($pdo, new AuditLogger($pdo));
     $ok = $sm->transition($paymentId, 'upi_awaiting', [
         'actor_type' => 'customer',
-        'actor_id'   => $userId,
+        'actor_id'   => $userId > 0 ? $userId : null,
         'notes'      => "Bank transfer reference submitted by customer: {$utr}",
     ]);
 

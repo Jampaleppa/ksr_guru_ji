@@ -32,6 +32,10 @@ class AuditLogger
         $ip        = $ipAddress ?? ($_SERVER['REMOTE_ADDR']    ?? 'cli');
         $ua        = $userAgent ?? ($_SERVER['HTTP_USER_AGENT'] ?? '');
 
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite')
+            ? "datetime('now')"
+            : 'NOW()';
+
         $sql = "
             INSERT INTO payment_audit_logs
                 (payment_transaction_id, order_id, event_type,
@@ -40,7 +44,7 @@ class AuditLogger
             VALUES
                 (:payment_transaction_id, :order_id, :event_type,
                  :old_status, :new_status, :actor_type, :actor_id,
-                 :ip_address, :user_agent, :notes, NOW())
+                 :ip_address, :user_agent, :notes, {$nowSql})
         ";
 
         try {

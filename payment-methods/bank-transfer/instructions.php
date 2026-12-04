@@ -11,22 +11,27 @@ use KsrPay\SecurityManager;
 if (session_status() === PHP_SESSION_NONE) {
   session_start();
 }
-if (empty($_SESSION['user_id'])) {
-  header('Location: /login.php');
-  exit;
-}
 
 $paymentId = trim($_GET['pid'] ?? '');
 $orderId   = (int)($_GET['oid'] ?? 0);
 $calc      = new AmountCalculator();
 
+if ($orderId < 1 || !SecurityManager::canAccessOrder($pdo, $orderId)) {
+  if (empty($_SESSION['user_id'])) {
+    header('Location: /login.php');
+    exit;
+  }
+  header('Location: /');
+  exit;
+}
+
 $stmt = $pdo->prepare(
   "SELECT pt.*, o.order_number, o.net_amount FROM payment_transactions pt
      JOIN orders o ON o.id = pt.order_id
-     WHERE pt.payment_id = ? AND pt.order_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+     WHERE pt.payment_id = ? AND pt.order_id = ?
      LIMIT 1"
 );
-$stmt->execute([$paymentId, $orderId, (int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
+$stmt->execute([$paymentId, $orderId]);
 $payment = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$payment) {
   header('Location: /');

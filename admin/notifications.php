@@ -20,7 +20,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $pdo->exec("UPDATE notifications SET is_read = 1");
             $message = 'All notifications marked as read.';
         } elseif ($action === 'delete_old') {
-            $deleted = $pdo->exec("DELETE FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY)");
+            $cutoff30 = date('Y-m-d H:i:s', time() - (30 * 86400));
+            $delStmt = $pdo->prepare("DELETE FROM notifications WHERE created_at < ?");
+            $delStmt->execute([$cutoff30]);
+            $deleted = $delStmt->rowCount();
             $message = "Deleted {$deleted} old notification(s) (>30 days).";
         } elseif ($action === 'mark_read' && isset($_POST['id'])) {
             $stmt = $pdo->prepare("UPDATE notifications SET is_read = 1 WHERE id = ?");

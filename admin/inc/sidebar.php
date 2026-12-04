@@ -267,6 +267,12 @@ if (!function_exists('e')) {
                     <i class="fas fa-carrot"></i>
                     <span>Daily Market Rates</span>
                 </a>
+                <a
+                    href="pricing.php"
+                    class="nav-item <?= sidebarActive('pricing', $currentPage) ?>">
+                    <i class="fas fa-indian-rupee-sign"></i>
+                    <span>Pricing Rules</span>
+                </a>
             <?php endif; ?>
 
 
@@ -346,6 +352,24 @@ if (!function_exists('e')) {
                 class="nav-item <?= sidebarActive('payments', $currentPage) ?>">
                 <i class="fas fa-credit-card"></i>
                 <span>Payments</span>
+            </a>
+            <a
+                href="payments/dashboard.php"
+                class="nav-item <?= sidebarActive('payments_dashboard', $currentPage) ?>">
+                <i class="fas fa-wallet"></i>
+                <span>KSR PAY Center</span>
+            </a>
+            <a
+                href="payments/pending.php"
+                class="nav-item">
+                <i class="fas fa-hourglass-half"></i>
+                <span>Pending UPI / Bank</span>
+            </a>
+            <a
+                href="payments/cod.php"
+                class="nav-item">
+                <i class="fas fa-money-bill-wave"></i>
+                <span>COD Collections</span>
             </a>
             <?php endif; ?>
 
@@ -453,6 +477,12 @@ if (!function_exists('e')) {
                 <i class="fas fa-bell"></i>
                 <span>Notifications</span>
             </a>
+            <a
+                href="notifications.php"
+                class="nav-item <?= sidebarActive('notifications', $currentPage) ?>">
+                <i class="fas fa-inbox"></i>
+                <span>Alert Center</span>
+            </a>
             <?php endif; ?>
 
 
@@ -557,6 +587,28 @@ if (!function_exists('e')) {
                         SUPER
                     </span>
                 </a>
+                <a
+                    href="staff.php"
+                    class="nav-item <?= sidebarActive('staff', $currentPage) ?>">
+                    <i class="fas fa-users-cog"></i>
+                    <span>Staff &amp; Roles</span>
+                </a>
+                <a
+                    href="payments/permissions.php"
+                    class="nav-item">
+                    <i class="fas fa-user-lock"></i>
+                    <span>Payment RBAC</span>
+                </a>
+            <?php endif; ?>
+
+
+            <?php if ($isSuperAdmin || $adminCan('security')): ?>
+            <a
+                href="security.php"
+                class="nav-item <?= sidebarActive('security', $currentPage) ?>">
+                <i class="fas fa-lock"></i>
+                <span>Security &amp; Audit</span>
+            </a>
             <?php endif; ?>
 
 

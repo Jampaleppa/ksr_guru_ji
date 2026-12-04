@@ -71,8 +71,9 @@ try {
     }
 
     // Mark processed
+    $nowSql = $isSqlite ? "datetime('now')" : 'NOW()';
     $pdo->prepare(
-        "UPDATE payment_webhook_events SET processed = 1, processed_at = NOW() WHERE event_id = ?"
+        "UPDATE payment_webhook_events SET processed = 1, processed_at = {$nowSql} WHERE event_id = ?"
     )->execute([$eventId]);
 
     // Future: route to gateway-specific handler based on $gateway and $eventType

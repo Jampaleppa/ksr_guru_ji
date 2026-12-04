@@ -236,7 +236,8 @@ $categories = [];
 try {
     $pdo = getDBConnection();
     $categories = $pdo->query("SELECT id, name, kn_name FROM categories ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
-} catch (Throwable $ignore) {}
+} catch (Throwable $ignore) {
+}
 
 $cartCount = 0;
 if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
@@ -247,6 +248,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
 ?>
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -266,7 +268,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             --bg-light: #F8FAFC;
             --border: #E2E8F0;
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
         body {
             font-family: 'Plus Jakarta Sans', 'Noto Sans Kannada', sans-serif;
             background: var(--bg-light);
@@ -275,13 +283,15 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             display: flex;
             flex-direction: column;
         }
+
         .header {
             background: #fff;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
             position: sticky;
             top: 0;
             z-index: 100;
         }
+
         .header-wrap {
             max-width: 1280px;
             margin: 0 auto;
@@ -290,6 +300,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             align-items: center;
             gap: 20px;
         }
+
         .logo-link {
             display: flex;
             align-items: center;
@@ -299,12 +310,18 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             font-weight: 800;
             font-size: 1.3rem;
         }
-        .logo-img { height: 42px; border-radius: 8px; }
+
+        .logo-img {
+            height: 42px;
+            border-radius: 8px;
+        }
+
         .search-form-wrap {
             flex: 1;
             max-width: 700px;
             position: relative;
         }
+
         .search-bar {
             display: flex;
             align-items: center;
@@ -314,11 +331,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             border: 2px solid transparent;
             transition: all 0.2s ease;
         }
+
         .search-bar:focus-within {
             background: #fff;
             border-color: var(--primary);
-            box-shadow: 0 0 0 4px rgba(15,123,58,0.1);
+            box-shadow: 0 0 0 4px rgba(15, 123, 58, 0.1);
         }
+
         .search-bar input {
             flex: 1;
             border: none;
@@ -328,6 +347,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             padding: 8px 0;
             color: var(--text-dark);
         }
+
         .search-btn {
             background: var(--primary);
             color: #fff;
@@ -341,13 +361,18 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             cursor: pointer;
             transition: background 0.2s;
         }
-        .search-btn:hover { background: var(--primary-dark); }
+
+        .search-btn:hover {
+            background: var(--primary-dark);
+        }
+
         .nav-actions {
             display: flex;
             align-items: center;
             gap: 15px;
             margin-left: auto;
         }
+
         .nav-btn {
             display: inline-flex;
             align-items: center;
@@ -361,8 +386,16 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             background: #F1F5F9;
             transition: all 0.2s;
         }
-        .nav-btn:hover { background: #E2E8F0; }
-        .nav-btn.primary { background: var(--primary-light); color: var(--primary); }
+
+        .nav-btn:hover {
+            background: #E2E8F0;
+        }
+
+        .nav-btn.primary {
+            background: var(--primary-light);
+            color: var(--primary);
+        }
+
         .main-content {
             max-width: 1280px;
             margin: 0 auto;
@@ -370,6 +403,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             flex: 1;
             width: 100%;
         }
+
         .search-header {
             display: flex;
             align-items: center;
@@ -378,8 +412,18 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             flex-wrap: wrap;
             gap: 15px;
         }
-        .results-title { font-size: 1.4rem; font-weight: 700; }
-        .results-count { color: var(--text-muted); font-size: 0.95rem; margin-top: 4px; }
+
+        .results-title {
+            font-size: 1.4rem;
+            font-weight: 700;
+        }
+
+        .results-count {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            margin-top: 4px;
+        }
+
         .suggest-banner {
             background: #FEF3C7;
             border: 1px solid #FCD34D;
@@ -392,7 +436,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             flex-wrap: wrap;
             gap: 15px;
         }
-        .suggest-banner p { color: #92400E; font-size: 0.95rem; font-weight: 500; }
+
+        .suggest-banner p {
+            color: #92400E;
+            font-size: 0.95rem;
+            font-weight: 500;
+        }
+
         .suggest-link {
             background: var(--secondary);
             color: #fff;
@@ -403,12 +453,17 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             font-size: 0.88rem;
             transition: opacity 0.2s;
         }
-        .suggest-link:hover { opacity: 0.9; }
+
+        .suggest-link:hover {
+            opacity: 0.9;
+        }
+
         .product-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
             gap: 20px;
         }
+
         .product-card {
             background: #fff;
             border: 1px solid var(--border);
@@ -418,11 +473,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             display: flex;
             flex-direction: column;
         }
+
         .product-card:hover {
             transform: translateY(-4px);
-            box-shadow: 0 10px 20px rgba(0,0,0,0.06);
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.06);
             border-color: #cbd5e1;
         }
+
         .card-img-wrap {
             height: 180px;
             background: #f8fafc;
@@ -432,17 +489,20 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             position: relative;
             padding: 12px;
         }
+
         .card-img {
             max-height: 100%;
             max-width: 100%;
             object-fit: contain;
         }
+
         .card-body {
             padding: 16px;
             display: flex;
             flex-direction: column;
             flex: 1;
         }
+
         .card-cat {
             font-size: 0.75rem;
             color: var(--primary);
@@ -451,6 +511,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             letter-spacing: 0.5px;
             margin-bottom: 6px;
         }
+
         .card-title {
             font-size: 0.98rem;
             font-weight: 700;
@@ -458,11 +519,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             margin-bottom: 4px;
             line-height: 1.3;
         }
+
         .card-title-kn {
             font-size: 0.85rem;
             color: var(--text-muted);
             margin-bottom: 12px;
         }
+
         .card-footer {
             margin-top: auto;
             display: flex;
@@ -471,11 +534,13 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             padding-top: 10px;
             border-top: 1px dashed var(--border);
         }
+
         .card-price {
             font-size: 1.15rem;
             font-weight: 800;
             color: var(--primary-dark);
         }
+
         .add-btn {
             background: var(--primary);
             color: #fff;
@@ -490,7 +555,11 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             gap: 6px;
             font-size: 0.85rem;
         }
-        .add-btn:hover { background: var(--primary-dark); }
+
+        .add-btn:hover {
+            background: var(--primary-dark);
+        }
+
         .stock-badge {
             font-size: 0.75rem;
             padding: 2px 8px;
@@ -499,7 +568,12 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
             color: #15803d;
             font-weight: 600;
         }
-        .stock-badge.out { background: #fee2e2; color: #b91c1c; }
+
+        .stock-badge.out {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
         footer {
             background: #fff;
             border-top: 1px solid var(--border);
@@ -512,6 +586,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
     </style>
     <link rel="stylesheet" href="/mobile-app.css?v=3.0" />
 </head>
+
 <body>
     <header class="header">
         <div class="header-wrap">
@@ -529,8 +604,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
                         name="q"
                         value="<?php echo htmlspecialchars($query, ENT_QUOTES, 'UTF-8'); ?>"
                         autocomplete="off"
-                        required
-                    />
+                        required />
                     <button type="submit" class="search-btn" title="Search">
                         <i class="fas fa-search"></i>
                     </button>
@@ -628,7 +702,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
                     <a href="/search.php?q=<?php echo urlencode($query); ?>" style="color:var(--primary);font-weight:700;">Reset filters</a>
                 </div>
             <?php endif; ?>
-            <?php foreach ($products as $p): 
+            <?php foreach ($products as $p):
                 $img = ksrSearchProductImage($p);
                 $name = $p['name'] ?? 'Product';
                 $knName = $p['kn_name'] ?? '';
@@ -659,8 +733,12 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
                                 </span>
                             </div>
                             <form action="/add_cart.php" method="POST" style="margin:0;">
-                                <input type="hidden" name="product_id" value="<?php echo (int)($p['id'] ?? 0); ?>">
-                                <input type="hidden" name="quantity" value="1">
+                                <input type="hidden" name="id" value="<?php echo (int)($p['id'] ?? 0); ?>">
+                                <input type="hidden" name="qty" value="1">
+                                <input type="hidden" name="name" value="<?php echo htmlspecialchars($name); ?>">
+                                <input type="hidden" name="price" value="<?php echo (float)($p['price'] ?? 0); ?>">
+                                <input type="hidden" name="image" value="<?php echo htmlspecialchars((string)$img); ?>">
+                                <input type="hidden" name="redirect" value="/cart.php">
                                 <button type="submit" class="add-btn" <?php echo $stock <= 0 ? 'disabled style="opacity:0.6;cursor:not-allowed;"' : ''; ?>>
                                     <i class="fas fa-cart-plus"></i> Add
                                 </button>
@@ -685,7 +763,7 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
                     ], fn($v) => $v !== '');
                 ?>
                     <a href="/search.php?<?php echo http_build_query($pgQuery); ?>"
-                       style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700;font-size:0.88rem;border:1px solid var(--border);<?php echo $pg === $page ? 'background:var(--primary);color:#fff;border-color:var(--primary);' : 'background:#fff;color:var(--text-dark);'; ?>">
+                        style="padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700;font-size:0.88rem;border:1px solid var(--border);<?php echo $pg === $page ? 'background:var(--primary);color:#fff;border-color:var(--primary);' : 'background:#fff;color:var(--text-dark);'; ?>">
                         <?php echo $pg; ?>
                     </a>
                 <?php endfor; ?>
@@ -701,5 +779,5 @@ if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
     <?php if (file_exists(__DIR__ . '/mobile-bottom-nav.php')) require_once __DIR__ . '/mobile-bottom-nav.php'; ?>
     <script src="/assets/js/mobile-app.js?v=3.0" defer></script>
 </body>
-</html>
 
+</html>

@@ -7,23 +7,26 @@ use KsrPay\AuditLogger;
 use KsrPay\AmountCalculator;
 use KsrPay\CodManager;
 use KsrPay\PaymentStateMachine;
+use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
 
 $paymentId = trim($_GET['pid'] ?? '');
 $orderId   = (int)($_GET['oid'] ?? 0);
 
 if ($paymentId === '' || $orderId < 1) { header('Location: /'); exit; }
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
+    header('Location: /'); exit;
+}
 
 $stmt = $pdo->prepare(
     "SELECT pt.*, o.order_number, o.net_amount, o.address, o.city, o.driver_id
      FROM payment_transactions pt JOIN orders o ON o.id = pt.order_id
-     WHERE pt.payment_id = ? AND pt.order_id = ?
-       AND (pt.user_id = ? OR o.user_id = ?) AND pt.method = 'cod'
+     WHERE pt.payment_id = ? AND pt.order_id = ? AND pt.method = 'cod'
      LIMIT 1"
 );
-$stmt->execute([$paymentId, $orderId, (int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
+$stmt->execute([$paymentId, $orderId]);
 $payment = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$payment) { header('Location: /'); exit; }
 
@@ -103,8 +106,14 @@ $amount = $calc->formatINR((int)$payment['amount_paise']);
     Reference: <code><?= htmlspecialchars($paymentId) ?></code>
   </p>
 
-  <div style="margin-top:1.5rem">
-    <a href="/" style="display:inline-block;padding:.7rem 1.5rem;background:#1a7f4b;color:#fff;border-radius:8px;text-decoration:none;font-weight:700;">
+  <div style="margin-top:1.5rem;display:flex;gap:.75rem;justify-content:center;flex-wrap:wrap;">
+    <a href="/delivery/tracking.php?order=<?= urlencode($payment['order_number']) ?>" style="display:inline-block;padding:.75rem 1.4rem;background:#0f7b3a;color:#fff;border-radius:8px;text-decoration:none;font-weight:700;">
+      <i class="fas fa-truck"></i> Track Order
+    </a>
+    <a href="/payment/index.php?oid=<?= $orderId ?>" style="display:inline-block;padding:.75rem 1.4rem;background:#f1f5f9;color:#1e293b;border-radius:8px;text-decoration:none;font-weight:700;">
+      <i class="fas fa-exchange-alt"></i> Switch to UPI / QR
+    </a>
+    <a href="/" style="display:inline-block;padding:.75rem 1.4rem;background:#e2e8f0;color:#334155;border-radius:8px;text-decoration:none;font-weight:700;">
       <i class="fas fa-shopping-bag"></i> Continue Shopping
     </a>
   </div>

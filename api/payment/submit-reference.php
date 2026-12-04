@@ -12,11 +12,6 @@ use KsrPay\PaymentStateMachine;
 use KsrPay\AuditLogger;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'error' => 'Authentication required.']);
-    exit;
-}
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -40,7 +35,14 @@ if (!$sec->validateCSRFToken($csrfToken)) {
 
 $paymentId   = trim($body['payment_id'] ?? '');
 $customerUtr = strtoupper(trim($body['customer_utr'] ?? ($body['utr'] ?? '')));
-$userId      = (int)$_SESSION['user_id'];
+$userId      = SecurityManager::getActiveUserId();
+
+$guestOrders = array_map('intval', (array)($_SESSION['ksr_guest_orders'] ?? []));
+if ($userId < 1 && empty($guestOrders)) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'error' => 'Authentication required.']);
+    exit;
+}
 
 if ($paymentId === '' || $customerUtr === '') {
     http_response_code(400);
@@ -64,19 +66,18 @@ if (!$sec->rateLimitCheck($rlKey, 5, 3600)) {
 }
 
 try {
-    // Verify ownership
+    // Verify ownership (logged-in user or guest session order)
     $stmt = $pdo->prepare(
         "SELECT pt.*, o.order_number
            FROM payment_transactions pt
            JOIN orders o ON o.id = pt.order_id
           WHERE pt.payment_id = ?
-            AND (pt.user_id = ? OR o.user_id = ?)
           LIMIT 1"
     );
-    $stmt->execute([$paymentId, $userId, $userId]);
+    $stmt->execute([$paymentId]);
     $payment = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$payment) {
+    if (!$payment || !SecurityManager::canAccessOrder($pdo, (int)$payment['order_id'])) {
         http_response_code(404);
         echo json_encode(['success' => false, 'error' => 'Payment record not found or access denied.']);
         exit;
@@ -116,12 +117,13 @@ try {
         exit;
     }
 
+    $nowSql = ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
     $pdo->beginTransaction();
 
     // 1. Update customer_utr on payment_transactions
     $pdo->prepare(
         "UPDATE payment_transactions
-            SET customer_utr = ?, updated_at = NOW()
+            SET customer_utr = ?, updated_at = {$nowSql}
           WHERE id = ?"
     )->execute([$customerUtr, (int)$payment['id']]);
 
@@ -145,7 +147,7 @@ try {
         "INSERT INTO payment_references
             (payment_transaction_id, ref_type, ref_value, submitted_by, source)
          VALUES (?, 'customer_utr', ?, ?, 'customer')"
-    )->execute([(int)$payment['id'], $customerUtr, $userId]);
+    )->execute([(int)$payment['id'], $customerUtr, $userId > 0 ? $userId : null]);
 
     // 3. Transition status to verification_pending (or upi_pending_verification)
     $sm = new PaymentStateMachine($pdo, new AuditLogger($pdo));
@@ -154,7 +156,7 @@ try {
     if (paymentStatusCanTransition($currentStatus, $targetStatus)) {
         $sm->transition($paymentId, $targetStatus, [
             'actor_type' => 'customer',
-            'actor_id'   => $userId,
+            'actor_id'   => $userId > 0 ? $userId : null,
             'notes'      => "Customer submitted UTR: {$customerUtr}. Awaiting bank verification.",
         ]);
     }

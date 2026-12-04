@@ -7,22 +7,22 @@
   --font-primary: "Poppins", sans-serif;
   --font-secondary: "Inter", sans-serif;
 
-  /* Light Theme - Warm Cream & Organic Palette */
-  --bg-body: #faf6f0;
-  --bg-card: rgba(255, 255, 255, 0.75);
-  --bg-glass: rgba(255, 255, 255, 0.55);
-  --bg-header: rgba(254, 251, 246, 0.85);
+  /* Light Theme - Fresh Botanical Emerald & Warm Cream Canvas */
+  --bg-body: #f1f7f3;
+  --bg-card: rgba(255, 255, 255, 0.88);
+  --bg-glass: rgba(255, 255, 255, 0.72);
+  --bg-header: rgba(248, 252, 249, 0.88);
   --bg-footer: #0c150e;
   --text-primary: #122116;
   --text-secondary: #2c4233;
   --text-muted: #5e6f63;
-  --border-color: rgba(15, 123, 58, 0.09);
-  --shadow-soft: 0 12px 40px rgba(15, 123, 58, 0.05);
-  --shadow-glass: 0 8px 32px rgba(15, 123, 58, 0.08);
+  --border-color: rgba(15, 123, 58, 0.12);
+  --shadow-soft: 0 12px 40px rgba(15, 123, 58, 0.06);
+  --shadow-glass: 0 8px 32px rgba(15, 123, 58, 0.10);
   --radius-card: 20px;
   --radius-btn: 50px;
 
-  --gradient-hero: linear-gradient(135deg, #e8f5e9 0%, #f1f8f3 100%);
+  --gradient-hero: linear-gradient(135deg, #dcfce7 0%, #f0fdf4 52%, #fef3c7 100%);
   --gradient-primary: linear-gradient(135deg, #0f7b3a, #1ea85a);
   --gradient-accent: linear-gradient(135deg, #e85d2c, #f57c3a);
 
@@ -38,18 +38,18 @@
 }
 
 [data-theme="dark"] {
-  --bg-body: #0d140f;
-  --bg-card: rgba(24, 38, 29, 0.8);
-  --bg-glass: rgba(24, 38, 29, 0.55);
-  --bg-header: rgba(13, 20, 15, 0.9);
+  --bg-body: #09120c;
+  --bg-card: rgba(20, 34, 25, 0.86);
+  --bg-glass: rgba(20, 34, 25, 0.65);
+  --bg-header: rgba(9, 18, 12, 0.9);
   --bg-footer: #050a06;
   --text-primary: #f0f5f1;
   --text-secondary: #cbdcd1;
   --text-muted: #8ea897;
-  --border-color: rgba(255, 255, 255, 0.08);
-  --shadow-soft: 0 12px 40px rgba(0, 0, 0, 0.4);
-  --shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.5);
-  --gradient-hero: linear-gradient(135deg, #192c20 0%, #0d140f 100%);
+  --border-color: rgba(255, 255, 255, 0.09);
+  --shadow-soft: 0 12px 40px rgba(0, 0, 0, 0.45);
+  --shadow-glass: 0 8px 32px rgba(0, 0, 0, 0.55);
+  --gradient-hero: linear-gradient(135deg, #132a1b 0%, #0d1f14 55%, #231910 100%);
   --color-primary-light: #16241a;
   --white: #16241a;
   --black: #f0f5f1;
@@ -64,6 +64,13 @@
 body {
   font-family: var(--font-primary);
   background-color: var(--bg-body);
+  background-image:
+    radial-gradient(at 12% 14%, rgba(16, 185, 129, 0.14) 0px, transparent 48%),
+    radial-gradient(at 88% 18%, rgba(245, 158, 11, 0.11) 0px, transparent 44%),
+    radial-gradient(at 50% 85%, rgba(15, 123, 58, 0.10) 0px, transparent 52%),
+    radial-gradient(rgba(15, 123, 58, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+  background-attachment: fixed;
   color: var(--text-primary);
   transition: var(--transition);
   line-height: 1.6;
@@ -71,14 +78,23 @@ body {
   position: relative;
 }
 
+[data-theme="dark"] body {
+  background-image:
+    radial-gradient(at 15% 15%, rgba(16, 185, 129, 0.12) 0px, transparent 48%),
+    radial-gradient(at 85% 20%, rgba(232, 93, 44, 0.08) 0px, transparent 45%),
+    radial-gradient(at 50% 85%, rgba(15, 123, 58, 0.10) 0px, transparent 55%),
+    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+}
+
 body::before {
   content: "";
   position: fixed;
-  top: -10%;
+  top: -12%;
   left: -10%;
-  width: 50vw;
-  height: 50vw;
-  background: radial-gradient(circle, rgba(15, 123, 58, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+  width: 55vw;
+  height: 55vw;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.12) 0%, rgba(255, 255, 255, 0) 68%);
   z-index: -1;
   pointer-events: none;
 }
@@ -86,21 +102,21 @@ body::before {
 body::after {
   content: "";
   position: fixed;
-  bottom: -10%;
+  bottom: -12%;
   right: -10%;
-  width: 50vw;
-  height: 50vw;
-  background: radial-gradient(circle, rgba(232, 93, 44, 0.05) 0%, rgba(255, 255, 255, 0) 70%);
+  width: 55vw;
+  height: 55vw;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.09) 0%, rgba(255, 255, 255, 0) 68%);
   z-index: -1;
   pointer-events: none;
 }
 
 [data-theme="dark"] body::before {
-  background: radial-gradient(circle, rgba(30, 215, 96, 0.05) 0%, rgba(0, 0, 0, 0) 70%);
+  background: radial-gradient(circle, rgba(30, 215, 96, 0.07) 0%, rgba(0, 0, 0, 0) 70%);
 }
 
 [data-theme="dark"] body::after {
-  background: radial-gradient(circle, rgba(232, 93, 44, 0.03) 0%, rgba(0, 0, 0, 0) 70%);
+  background: radial-gradient(circle, rgba(232, 93, 44, 0.05) 0%, rgba(0, 0, 0, 0) 70%);
 }
 
 

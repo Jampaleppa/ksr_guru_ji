@@ -33,6 +33,7 @@ storage/payment/statements/*
 
 # Local alias folder for IDE compatibility
 /KSR Guru JI/
+ai-enterprise/storage/
 
 # Seed & diagnostic scripts — sensitive, untracked
 admin/database/seed_admin_accounts.php

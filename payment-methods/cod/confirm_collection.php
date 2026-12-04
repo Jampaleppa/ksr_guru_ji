@@ -15,8 +15,12 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 // Role check: admin/super_admin OR delivery partner
-$role = $_SESSION['role'] ?? '';
-if (empty($_SESSION['user_id']) || !in_array($role, ['admin', 'super_admin', 'delivery', 'delivery_boy', 'delivery_partner'], true)) {
+$role = $_SESSION['role'] ?? ($_SESSION['user_role'] ?? '');
+$isDeliverySession = !empty($_SESSION['delivery_boy_id']) || !empty($_SESSION['delivery_id']);
+$isAuthorizedActor = $isDeliverySession
+    || SecurityManager::isAdminSession()
+    || (!empty($_SESSION['user_id']) && in_array($role, ['admin', 'super_admin', 'delivery', 'delivery_boy', 'delivery_partner'], true));
+if (!$isAuthorizedActor) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'Access denied.']);
     exit;
@@ -38,7 +42,7 @@ if (!$sec->validateCSRFToken($_POST['csrf_token'] ?? '')) {
 $paymentId            = trim($_POST['payment_id'] ?? '');
 $collectedAmountPaise = (int)($_POST['collected_amount_paise'] ?? 0);
 $collectionReference  = trim($_POST['collection_reference'] ?? '');
-$actorId              = (int)$_SESSION['user_id'];
+$actorId              = (int)($_SESSION['delivery_boy_id'] ?? $_SESSION['delivery_id'] ?? $_SESSION['user_id'] ?? SecurityManager::getActiveUserId());
 
 if ($paymentId === '' || $collectedAmountPaise < 1) {
     echo json_encode(['success' => false, 'message' => 'payment_id and collected_amount_paise are required.']);

@@ -20,9 +20,10 @@ class PaymentSessionManager
     {
         $expiresAt = date('Y-m-d H:i:s', time() + $ttlSeconds);
 
+        $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
         $stmt = $this->pdo->prepare(
             "UPDATE payment_transactions
-                SET expires_at = ?, updated_at = NOW()
+                SET expires_at = ?, updated_at = {$nowSql}
               WHERE id = ?"
         );
         $stmt->execute([$expiresAt, $paymentTransactionId]);

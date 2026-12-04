@@ -88,11 +88,17 @@ delivery_layout('Dashboard', 'dashboard', function () {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
+    let prevUnassigned = null;
     async function load() {
         const j = await dpApi.get('dashboard');
         if (!j || !j.success) return;
+        const openNow = Number(j.stats.unassigned || 0);
+        if (prevUnassigned !== null && openNow > prevUnassigned) {
+            dpToast('New order received! Tap Open Pool to accept.');
+        }
+        prevUnassigned = openNow;
         document.getElementById('sDelivered').textContent = j.stats.delivered_today;
         document.getElementById('sActive').textContent = j.stats.active_orders;
         document.getElementById('sUnassigned').textContent = j.stats.unassigned;

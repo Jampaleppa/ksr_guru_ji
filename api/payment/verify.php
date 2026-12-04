@@ -26,7 +26,7 @@ if (!$sec->validateCSRFToken($_POST['csrf_token'] ?? '')) {
 $paymentId    = trim($_POST['payment_id']     ?? '');
 $bankCreditId = (int)($_POST['bank_credit_id'] ?? 0);
 $notes        = trim($_POST['notes']           ?? '');
-$adminId      = (int)$_SESSION['user_id'];
+$adminId      = SecurityManager::getActiveUserId();
 
 if ($paymentId === '' || $bankCreditId < 1) {
     echo json_encode(['success' => false, 'error' => 'payment_id and bank_credit_id required.']); exit;

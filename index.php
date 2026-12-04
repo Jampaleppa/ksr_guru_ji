@@ -60,29 +60,36 @@ if (isset($_GET['ajax'])) {
             exit;
 
         case 'add_cart':
-            $id = $_POST['id'] ?? '';
+            $id = trim((string)($_POST['id'] ?? ''));
+            $clientName = trim((string)($_POST['name'] ?? ''));
+            $clientQty = max(1, min(999, (int)($_POST['qty'] ?? 1)));
             $product = null;
             if (is_numeric($id) && (int)$id > 0) {
-                $product = getProductById((int)$id);
+                $cand = getProductById((int)$id);
+                if ($cand && ($clientName === '' || strcasecmp(trim((string)($cand['name'] ?? '')), $clientName) === 0)) {
+                    $product = $cand;
+                }
             }
             if ($product) {
+                $prodImg = $product['images'] ?? $product['image'] ?? $product['image_url'] ?? '';
                 $found = false;
                 foreach ($_SESSION['cart'] as &$item) {
                     if ((string)$item['id'] === (string)$product['id']) {
-                        $item['qty'] += 1;
+                        $item['qty'] += $clientQty;
                         $found = true;
                         break;
                     }
                 }
+                unset($item);
                 if (!$found) {
                     $_SESSION['cart'][] = [
                         'id' => $product['id'],
                         'name' => $product['name'],
                         'kn' => $product['kn_name'] ?? '',
                         'price' => (float) $product['price'],
-                        'qty' => 1,
+                        'qty' => $clientQty,
                         'icon' => $product['icon'] ?: 'fa-box',
-                        'image' => !empty($product['images']) ? normalizeImagePath($product['images']) : ''
+                        'image' => !empty($prodImg) ? normalizeImagePath($prodImg) : ''
                     ];
                 }
                 $_SESSION['cart'] = array_values($_SESSION['cart']);
@@ -91,20 +98,19 @@ if (isset($_GET['ajax'])) {
             }
 
             // Fallback: if product was not found in DB, use client-provided product details
-            $clientName = trim($_POST['name'] ?? '');
             if ($clientName !== '') {
                 $clientPrice = (float)($_POST['price'] ?? 0);
-                $clientImage = trim($_POST['image'] ?? '');
-                $clientKn = trim($_POST['kn'] ?? '');
-                $clientQty = max(1, (int)($_POST['qty'] ?? 1));
+                $clientImage = trim((string)($_POST['image'] ?? ''));
+                $clientKn = trim((string)($_POST['kn'] ?? ''));
                 $found = false;
                 foreach ($_SESSION['cart'] as &$item) {
-                    if ((string)$item['id'] === (string)$id || (string)$item['name'] === $clientName) {
+                    if ((string)$item['id'] === (string)$id || strcasecmp((string)$item['name'], $clientName) === 0) {
                         $item['qty'] += $clientQty;
                         $found = true;
                         break;
                     }
                 }
+                unset($item);
                 if (!$found) {
                     $_SESSION['cart'][] = [
                         'id' => $id ?: uniqid('item_'),
@@ -1006,16 +1012,39 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
         <i class="fab fa-whatsapp fa-lg"></i><span>Order via WhatsApp</span>
     </div>
     <div class="chat-widget">
-        <div class="chat-toggle" id="chatToggle"><i class="fas fa-comment-dots"></i></div>
+        <div class="chat-toggle" id="chatToggle" title="KSR GURU JI AI Support"><i class="fas fa-comment-dots"></i></div>
         <div class="chat-box hidden" id="chatBox">
-            <div class="chat-header"><i class="fas fa-headset"></i> KSR GURU JI AI <span>● online</span></div>
+            <div class="chat-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <i class="fas fa-headset"></i>
+                    <div>
+                        <div style="font-weight:700;line-height:1.1;">KSR GURU JI AI</div>
+                        <span style="font-size:0.7rem;opacity:0.9;">● Gemini Support Online</span>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                    <select id="chatLangSelect" aria-label="Chat Language" style="font-size:0.72rem;padding:3px 6px;border-radius:8px;border:1px solid rgba(255,255,255,0.35);background:rgba(255,255,255,0.18);color:#fff;font-weight:600;cursor:pointer;outline:none;">
+                        <option value="en" style="color:#111;">EN</option>
+                        <option value="kn" style="color:#111;">ಕನ್ನಡ</option>
+                    </select>
+                    <button type="button" id="chatCloseBtn" aria-label="Close Chat" style="background:none;border:none;color:#fff;font-size:1.15rem;cursor:pointer;padding:2px 4px;line-height:1;">&times;</button>
+                </div>
+            </div>
             <div class="chat-messages" id="chatMessages">
                 <div class="message bot">
                     <div class="avatar"><i class="fas fa-robot"></i></div>
-                    <div class="bubble">Hi! I'm your AI assistant. Ask about shipping, returns, or discounts.</div>
+                    <div class="bubble">
+                        Namaste! 🙏 I'm <strong>KSR GURU JI AI</strong>. Ask me anything about orders, product prices, UPI/COD payments, delivery, refunds, or general help!
+                        <div class="chat-sug-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                            <button type="button" class="sug-chip" style="font-size:0.72rem;padding:4px 9px;border-radius:12px;border:1px solid #0f7b3a;background:#e8f5e9;color:#0f7b3a;cursor:pointer;font-weight:600;" onclick="sendHomepageSuggestion('Track my order status')">📦 Track Order</button>
+                            <button type="button" class="sug-chip" style="font-size:0.72rem;padding:4px 9px;border-radius:12px;border:1px solid #0f7b3a;background:#e8f5e9;color:#0f7b3a;cursor:pointer;font-weight:600;" onclick="sendHomepageSuggestion('Payment / UPI / COD help')">💳 Payment Help</button>
+                            <button type="button" class="sug-chip" style="font-size:0.72rem;padding:4px 9px;border-radius:12px;border:1px solid #0f7b3a;background:#e8f5e9;color:#0f7b3a;cursor:pointer;font-weight:600;" onclick="sendHomepageSuggestion('Delivery charges & time')">🚚 Delivery Info</button>
+                            <button type="button" class="sug-chip" style="font-size:0.72rem;padding:4px 9px;border-radius:12px;border:1px solid #0f7b3a;background:#e8f5e9;color:#0f7b3a;cursor:pointer;font-weight:600;" onclick="sendHomepageSuggestion('Return and refund policy')">🔄 Refunds</button>
+                        </div>
+                    </div>
                 </div>
             </div>
-            <div class="chat-input-area"><input type="text" id="chatInput" placeholder="Type a message..." /><button id="sendChat"><i class="fas fa-paper-plane"></i></button></div>
+            <div class="chat-input-area"><input type="text" id="chatInput" placeholder="Ask about orders, prices, UPI, or anything..." /><button id="sendChat"><i class="fas fa-paper-plane"></i></button></div>
         </div>
     </div>
 
@@ -1162,20 +1191,19 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
             // ----- Normalize image path in JS (Windows -> web-relative) -----
             function normalizeImagePathJS(rawPath) {
                 if (!rawPath) return '';
-                let clean = rawPath.replace(/\\/g, '/');
+                let clean = String(rawPath).replace(/\\/g, '/').trim();
+                if (/^https?:\/\//i.test(clean)) return clean;
                 const idx = clean.toLowerCase().indexOf('images/');
                 if (idx !== -1) {
-                    clean = clean.substring(idx);
+                    clean = '/' + clean.substring(idx);
+                } else if (clean.startsWith('/')) {
+                    // keep root-absolute path (e.g. /cake.jpg, /Banner.png)
                 } else {
-                    const parts = clean.split('/');
-                    clean = 'images/' + parts[parts.length - 1];
+                    const base = clean.split('/').pop();
+                    const rootFiles = ['cake.jpg', 'Banner.png', 'company_logo.jpg', 'kitechen all product.jpg', 'ksr guru ji.jpg', 'KSR_GURU_JI.png', 'QR.png'];
+                    clean = rootFiles.some(f => f.toLowerCase() === base.toLowerCase()) ? '/' + base : '/images/' + base;
                 }
-                clean = clean.replace(/%(?!25)/g, '%25');
-                const path = window.location.pathname;
-                if (path.includes('/categories/') || path.includes('/cart/') || path.includes('/checkout/') || path.includes('/delivery/') || path.includes('/admin/')) {
-                    return '../' + clean;
-                }
-                return clean;
+                return clean.replace(/%(?!25)/g, '%25');
             }
 
             // ----- Render cart modal -----
@@ -1794,12 +1822,17 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                 // Chat widget
                 const chatToggle = document.getElementById('chatToggle');
                 const chatBox = document.getElementById('chatBox');
+                const chatCloseBtn = document.getElementById('chatCloseBtn');
+                const chatLangSelect = document.getElementById('chatLangSelect');
                 const chatInput = document.getElementById('chatInput');
                 const sendChat = document.getElementById('sendChat');
                 const chatMessages = document.getElementById('chatMessages');
 
                 if (chatToggle) {
                     chatToggle.addEventListener('click', () => chatBox.classList.toggle('hidden'));
+                }
+                if (chatCloseBtn) {
+                    chatCloseBtn.addEventListener('click', () => chatBox.classList.add('hidden'));
                 }
 
                 let homepageChatToken = localStorage.getItem('ksr_homepage_chat_token') || '';
@@ -1833,7 +1866,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     let sugHtml = '';
                     if (suggestions && suggestions.length > 0 && sender === 'bot') {
                         sugHtml = '<div class="chat-sug-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">' +
-                            suggestions.map(s => `<button class="sug-chip" style="font-size:0.75rem;padding:4px 10px;border-radius:12px;border:1px solid var(--primary);background:var(--primary-light);color:var(--primary);cursor:pointer;outline:none;" onclick="sendHomepageSuggestion('${s.replace(/'/g, "\\'")}')">${s}</button>`).join('') +
+                            suggestions.map(s => `<button type="button" class="sug-chip" style="font-size:0.75rem;padding:4px 10px;border-radius:12px;border:1px solid #0f7b3a;background:#e8f5e9;color:#0f7b3a;cursor:pointer;outline:none;font-weight:600;" onclick="sendHomepageSuggestion('${String(s).replace(/'/g, "\\'")}')">${escHtml(s)}</button>`).join('') +
                             '</div>';
                     }
 
@@ -1862,7 +1895,9 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
                         .replace(/\*(.+?)\*/g, '<em>$1</em>')
+                        .replace(/`(\/[a-z0-9\-_\/.]+\.php[^`]*)`/gi, '<a href="$1" style="color:#0f7b3a;font-weight:700;text-decoration:underline;">$1</a>')
                         .replace(/`(.+?)`/g, '<code>$1</code>')
+                        .replace(/(\s|^)(\/[a-z0-9\-_\/]+\.php(?:\?[a-z0-9=&_%-]+)?)/gi, '$1<a href="$2" style="color:#0f7b3a;font-weight:700;text-decoration:underline;">$2</a>')
                         .replace(/\n/g, '<br>');
                 }
 
@@ -1893,6 +1928,8 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
 
                         showTypingIndicator();
 
+                        const selectedLang = chatLangSelect ? chatLangSelect.value : 'en';
+
                         fetch('ai-enterprise/api.php?action=chat', {
                                 method: 'POST',
                                 headers: {
@@ -1902,7 +1939,8 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                                 body: JSON.stringify({
                                     message: t,
                                     session_token: homepageChatToken,
-                                    category: 'general'
+                                    category: 'general',
+                                    language: selectedLang
                                 })
                             })
                             .then(res => res.json())
@@ -1921,7 +1959,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                             .catch(err => {
                                 removeTypingIndicator();
                                 console.error('AI chat error:', err);
-                                addMessage('⚠️ Error connecting to AI assistant.', 'bot');
+                                addMessage('⚠️ Error connecting to AI assistant. Please contact WhatsApp +91-8088584421.', 'bot');
                             });
                     });
                 }

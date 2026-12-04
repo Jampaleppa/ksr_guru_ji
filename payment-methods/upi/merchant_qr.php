@@ -7,18 +7,21 @@ require_once __DIR__ . '/config.php';
 use KsrPay\AmountCalculator;
 use KsrPay\SecurityManager;
 
-// ── Auth ─────────────────────────────────────────────────────────────────────
+// ── Auth (logged-in user or session guest order) ─────────────────────────────
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/'));
-    exit;
-}
 
-$userId    = (int)$_SESSION['user_id'];
+$userId    = SecurityManager::getActiveUserId();
 $paymentId = trim($_GET['pid'] ?? '');
 $orderId   = (int)($_GET['oid'] ?? 0);
 
 if ($paymentId === '' || $orderId < 1) {
+    header('Location: /'); exit;
+}
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    if ($userId < 1) {
+        header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/'));
+        exit;
+    }
     header('Location: /'); exit;
 }
 
@@ -27,10 +30,10 @@ $ptStmt = $pdo->prepare(
     "SELECT pt.*, o.order_number, o.created_at AS order_date
      FROM payment_transactions pt
      JOIN orders o ON o.id = pt.order_id
-     WHERE pt.payment_id = ? AND pt.order_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+     WHERE pt.payment_id = ? AND pt.order_id = ?
      LIMIT 1"
 );
-$ptStmt->execute([$paymentId, $orderId, $userId, $userId]);
+$ptStmt->execute([$paymentId, $orderId]);
 $payment = $ptStmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$payment) { header('Location: /'); exit; }
@@ -119,10 +122,14 @@ $pageTitle = 'Pay via UPI — KSR GURU JI PAY';
       </div>
     <?php endif; ?>
 
-    <?php if (!empty($upi['qr_image_path']) && file_exists($_SERVER['DOCUMENT_ROOT'] . $upi['qr_image_path'])): ?>
+    <?php
+      $qrRel = ltrim((string)($upi['qr_image_path'] ?? '/images/ksr_upi_qr.png'), '/');
+      $qrWebPath = is_file(__DIR__ . '/../../' . $qrRel) ? ('/' . $qrRel) : (is_file(__DIR__ . '/../../QR.png') ? '/QR.png' : '');
+    ?>
+    <?php if ($qrWebPath !== ''): ?>
     <div style="text-align:center;margin-bottom:1rem;">
-      <img src="<?= htmlspecialchars($upi['qr_image_path']) ?>" alt="Scan to Pay" style="width:200px;border:1px solid #ddd;border-radius:8px;">
-      <p style="font-size:.8rem;color:#888;margin-top:.4rem;">Scan with any UPI app</p>
+      <img src="<?= htmlspecialchars($qrWebPath) ?>" alt="Scan to Pay" style="width:210px;border:2px solid #1a7f4b;border-radius:10px;padding:4px;background:#fff;">
+      <p style="font-size:.82rem;color:#64748b;margin-top:.4rem;">Scan with Google Pay, PhonePe, Paytm, or any UPI app</p>
     </div>
     <?php endif; ?>
   <?php else: ?>

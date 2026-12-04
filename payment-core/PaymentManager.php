@@ -93,7 +93,7 @@ class PaymentManager
             $dbId = $this->txMgr->insertPaymentTransaction([
                 'payment_id'      => $paymentId,
                 'order_id'        => $orderId,
-                'user_id'         => $userId,
+                'user_id'         => $userId > 0 ? $userId : null,
                 'method'          => $method,
                 'gateway_code'    => 'manual',
                 'amount_paise'    => $amountPaise,
@@ -110,7 +110,7 @@ class PaymentManager
                 orderId: $orderId,
                 newStatus: 'initiated',
                 actorType: 'customer',
-                actorId: $userId,
+                actorId: $userId > 0 ? $userId : null,
                 notes: "Method: {$method}",
             );
 
@@ -166,15 +166,25 @@ class PaymentManager
     }
 
     /**
-     * Fetch order for payment, verifying user ownership.
+     * Fetch order for payment, verifying user or guest session ownership.
      * Returns null if order not found or belongs to another user.
      */
     private function getOrderForPayment(int $orderId, int $userId): ?array
     {
-        $stmt = $this->pdo->prepare(
-            "SELECT * FROM orders WHERE id = ? AND (user_id = ? OR user_id IS NULL) LIMIT 1"
-        );
-        $stmt->execute([$orderId, $userId]);
+        if ($userId > 0) {
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM orders WHERE id = ? AND (user_id = ? OR user_id IS NULL) LIMIT 1"
+            );
+            $stmt->execute([$orderId, $userId]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            return $row ?: null;
+        }
+        $guestOrders = array_map('intval', (array)($_SESSION['ksr_guest_orders'] ?? []));
+        if (!in_array($orderId, $guestOrders, true)) {
+            return null;
+        }
+        $stmt = $this->pdo->prepare("SELECT * FROM orders WHERE id = ? LIMIT 1");
+        $stmt->execute([$orderId]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
         return $row ?: null;
     }

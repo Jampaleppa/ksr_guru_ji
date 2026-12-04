@@ -82,7 +82,7 @@ $statusColors = [
 </style>
 </head>
 <body>
-<?php if (file_exists(__DIR__ . '/../../global-header.php')) include __DIR__ . '/../../global-header.php'; ?>
+<?php require_once __DIR__ . '/../inc/payments_nav.php'; ?>
 
 <div class="admin-wrap">
   <h2><a href="/admin/payments/dashboard.php" style="color:#1a7f4b;text-decoration:none">← Dashboard</a>

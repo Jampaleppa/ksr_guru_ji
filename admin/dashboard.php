@@ -196,6 +196,18 @@ try { $totalRevenue = (float)($pdo->query("SELECT SUM(total) FROM orders WHERE p
 try { $totalCustomers = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'customer'")->fetchColumn(); } catch(Throwable $e) { $totalCustomers = 0; }
 try { $lowStock = (int)$pdo->query("SELECT COUNT(*) FROM inventory WHERE quantity < 5")->fetchColumn(); } catch(Throwable $e) { $lowStock = 0; }
 try { $totalProducts = (int)$pdo->query("SELECT COUNT(*) FROM products")->fetchColumn(); } catch(Throwable $e) { $totalProducts = 0; }
+try { $pendingUpiCount = (int)$pdo->query("SELECT COUNT(*) FROM payment_transactions WHERE status IN ('upi_awaiting','upi_pending_verification')")->fetchColumn(); } catch(Throwable $e) { $pendingUpiCount = 0; }
+try { $activeDeliveryCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('accepted','picked_up','out_for_delivery','processing')")->fetchColumn(); } catch(Throwable $e) { $activeDeliveryCount = 0; }
+try { $unreadNotifCount = (int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE is_read = 0")->fetchColumn(); } catch(Throwable $e) { $unreadNotifCount = 0; }
+try {
+    $todayCodStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_paise), 0) FROM payment_transactions WHERE method = 'cod' AND status = 'cod_collected' AND DATE(COALESCE(verified_at, created_at)) = ?");
+    $todayCodStmt->execute([date('Y-m-d')]);
+    $todayCodAmount = (float)($todayCodStmt->fetchColumn() ?: 0) / 100.0;
+} catch(Throwable $e) { $todayCodAmount = 0.0; }
+try {
+    $savedGem = (string)($pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'gemini_api_key' LIMIT 1")->fetchColumn() ?: '');
+    $geminiReady = (trim((string)getenv('GEMINI_API_KEY')) !== '' || trim($savedGem) !== '');
+} catch(Throwable $e) { $geminiReady = (trim((string)getenv('GEMINI_API_KEY')) !== ''); }
 
 // --- CHART DATA: Last 7 days revenue ---
 $chartData = [];
@@ -246,12 +258,29 @@ try {
     $topProducts = [];
 }
 
-// --- RECENT ACTIVITY (simulated, you can replace with real logs) ---
-$recentActivity = [
-    ['icon' => 'success', 'iconClass' => 'fa-check-circle', 'text' => 'Order <strong>#ORD-7842</strong> delivered', 'time' => '2 mins ago'],
-    ['icon' => 'info', 'iconClass' => 'fa-user-plus', 'text' => 'New customer <strong>Rajesh Kumar</strong> registered', 'time' => '15 mins ago'],
-    ['icon' => 'warning', 'iconClass' => 'fa-exclamation-triangle', 'text' => 'Product <strong>Fresh Apples</strong> low stock', 'time' => '1 hour ago']
-];
+// --- RECENT ACTIVITY (Live from database) ---
+$recentActivity = [];
+try {
+    $actRows = $pdo->query("SELECT order_number, name, total, status, payment_method, created_at FROM orders ORDER BY id DESC LIMIT 5")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($actRows as $ar) {
+        $st = strtolower((string)($ar['status'] ?? 'pending'));
+        $iconType = ($st === 'delivered' || $st === 'completed') ? 'success' : ($st === 'cancelled' ? 'warning' : 'info');
+        $iconFa = ($st === 'delivered' || $st === 'completed') ? 'fa-check-circle' : ($st === 'cancelled' ? 'fa-exclamation-triangle' : 'fa-shopping-bag');
+        $recentActivity[] = [
+            'icon' => $iconType,
+            'iconClass' => $iconFa,
+            'text' => 'Order <strong>#' . htmlspecialchars((string)$ar['order_number'], ENT_QUOTES, 'UTF-8') . '</strong> (' . htmlspecialchars((string)($ar['name'] ?: 'Guest'), ENT_QUOTES, 'UTF-8') . ') — ₹' . number_format((float)$ar['total'], 2) . ' [' . htmlspecialchars(strtoupper((string)$ar['status']), ENT_QUOTES, 'UTF-8') . ']',
+            'time' => date('d M, h:i A', strtotime((string)$ar['created_at'])),
+        ];
+    }
+} catch (Throwable $e) {
+    $recentActivity = [];
+}
+if (empty($recentActivity)) {
+    $recentActivity = [
+        ['icon' => 'info', 'iconClass' => 'fa-info-circle', 'text' => 'No recent orders yet. New orders & payment updates will appear here automatically.', 'time' => 'Live'],
+    ];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -836,13 +865,18 @@ $recentActivity = [
             <div class="header-right">
                 <div class="search-box"><i class="fas fa-search"></i><input type="text" placeholder="Search..." id="globalSearch"></div>
                 <div class="header-actions">
-                    <button class="header-btn" id="notifBtn"><i class="fas fa-bell"></i><span class="notification-count">5</span></button>
+                    <button class="header-btn" id="notifBtn" onclick="window.location.href='notifications.php'" title="View Notifications"><i class="fas fa-bell"></i><span class="notification-count"><?= (int)$unreadNotifCount ?></span></button>
                     <button class="header-btn" id="themeToggle"><i class="fas fa-moon"></i></button>
                     <button class="header-btn" id="fullscreenBtn"><i class="fas fa-expand"></i></button>
                 </div>
+                <?php
+                $rawAdminRole = strtolower((string)($_SESSION['user_role'] ?? $_SESSION['admin_role'] ?? $_SESSION['role'] ?? 'admin'));
+                $isSuperAdminDash = !empty($adminIsSuperAdmin) || !empty($_SESSION['admin_is_super']) || ($rawAdminRole === 'super_admin');
+                $adminRoleBadge = $isSuperAdminDash ? 'Super Admin' : ucwords(str_replace('_', ' ', $rawAdminRole));
+                ?>
                 <div class="user-menu">
                     <div class="user-avatar"><i class="fas fa-user-circle"></i></div>
-                    <div class="user-info"><span class="user-name"><?= htmlspecialchars($_SESSION['admin_name'] ?? 'Admin') ?></span><span class="user-role">Super Admin</span></div>
+                    <div class="user-info"><span class="user-name"><?= htmlspecialchars($_SESSION['admin_name'] ?? 'Admin') ?></span><span class="user-role"><?= htmlspecialchars($adminRoleBadge) ?></span></div>
                     <i class="fas fa-chevron-down"></i>
                 </div>
             </div>
@@ -882,9 +916,45 @@ $recentActivity = [
                     <div class="stat-info">
                         <h3><?= $totalProducts ?></h3>
                         <p>Active Products</p>
-                        <div class="stat-trend negative"><i class="fas fa-arrow-down"></i><span>2.1%</span></div>
+                        <div class="stat-trend positive"><i class="fas fa-arrow-up"></i><span>Live Catalog</span></div>
                     </div>
                 </div>
+            </section>
+
+            <!-- Live Operations, Payments, AI & Super Admin Hub Links -->
+            <section class="stats-grid" style="margin-top:16px;">
+                <a href="payments/pending.php" class="stat-card" style="text-decoration:none;color:inherit;border-left:4px solid #f59e0b;">
+                    <div class="stat-icon" style="background:#fef3c7;color:#d97706;"><i class="fas fa-qrcode"></i></div>
+                    <div class="stat-info">
+                        <h3><?= (int)$pendingUpiCount ?></h3>
+                        <p>Pending UPI / Bank Verify</p>
+                        <div class="stat-trend"><span style="color:#d97706;">Open Queue &rarr;</span></div>
+                    </div>
+                </a>
+                <a href="delivery.php" class="stat-card" style="text-decoration:none;color:inherit;border-left:4px solid #3b82f6;">
+                    <div class="stat-icon" style="background:#dbeafe;color:#2563eb;"><i class="fas fa-motorcycle"></i></div>
+                    <div class="stat-info">
+                        <h3><?= (int)$activeDeliveryCount ?></h3>
+                        <p>Active Deliveries</p>
+                        <div class="stat-trend"><span style="color:#2563eb;">Track Fleet &rarr;</span></div>
+                    </div>
+                </a>
+                <a href="payments/cod.php" class="stat-card" style="text-decoration:none;color:inherit;border-left:4px solid #10b981;">
+                    <div class="stat-icon" style="background:#dcfce7;color:#059669;"><i class="fas fa-money-bill-wave"></i></div>
+                    <div class="stat-info">
+                        <h3>&#8377;<?= number_format($todayCodAmount, 2) ?></h3>
+                        <p>Today COD Collected</p>
+                        <div class="stat-trend"><span style="color:#059669;">COD Desk &rarr;</span></div>
+                    </div>
+                </a>
+                <a href="settings.php?tab=integrations" class="stat-card" style="text-decoration:none;color:inherit;border-left:4px solid #8b5cf6;">
+                    <div class="stat-icon" style="background:#f3e8ff;color:#7c3aed;"><i class="fas fa-robot"></i></div>
+                    <div class="stat-info">
+                        <h3><?= $geminiReady ? 'Gemini Live' : 'Fallback KB' ?></h3>
+                        <p>KSR GURU JI Support AI</p>
+                        <div class="stat-trend"><span style="color:#7c3aed;">Configure Key &rarr;</span></div>
+                    </div>
+                </a>
             </section>
 
             <section class="charts-section">
@@ -912,7 +982,7 @@ $recentActivity = [
 
             <section class="tables-section">
                 <div class="table-container">
-                    <div class="table-header"><h3>Recent Orders</h3><a href="#" class="view-all" style="font-size:0.8rem;color:var(--accent);">View All</a></div>
+                    <div class="table-header"><h3>Recent Orders</h3><a href="orders.php" class="view-all" style="font-size:0.8rem;color:var(--accent);">View All</a></div>
                     <table class="data-table">
                         <thead><tr><th>Order ID</th><th>Customer</th><th>Date</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody id="dashOrdersTable">
@@ -934,7 +1004,7 @@ $recentActivity = [
                     </table>
                 </div>
                 <div class="table-container">
-                    <div class="table-header"><h3>Top Selling Products</h3><a href="#" class="view-all" style="font-size:0.8rem;color:var(--accent);">View All</a></div>
+                    <div class="table-header"><h3>Top Selling Products</h3><a href="products.php" class="view-all" style="font-size:0.8rem;color:var(--accent);">View All</a></div>
                     <table class="data-table">
                         <thead><tr><th>Product</th><th>Sold</th></tr></thead>
                         <tbody>
@@ -951,12 +1021,18 @@ $recentActivity = [
 
             <section class="quick-section">
                 <div class="quick-actions">
-                    <h3 style="font-size:1rem;font-weight:600;margin-bottom:8px;">Quick Actions</h3>
+                    <h3 style="font-size:1rem;font-weight:600;margin-bottom:8px;">Quick Actions &amp; Connected Portals</h3>
                     <div class="actions-grid">
                         <button class="action-card" id="quickAddProduct"><i class="fas fa-plus-circle"></i><span>Add Product</span></button>
                         <button class="action-card" id="quickCreateOrder"><i class="fas fa-file-invoice"></i><span>Create Order</span></button>
                         <button class="action-card" id="quickNotify"><i class="fas fa-bullhorn"></i><span>Send Notification</span></button>
                         <button class="action-card" id="quickReport"><i class="fas fa-chart-bar"></i><span>Generate Report</span></button>
+                        <a class="action-card" href="payments/dashboard.php" style="text-decoration:none;color:inherit;"><i class="fas fa-wallet"></i><span>KSR PAY Center</span></a>
+                        <a class="action-card" href="pricing.php" style="text-decoration:none;color:inherit;"><i class="fas fa-tags"></i><span>Pricing Rules</span></a>
+                        <a class="action-card" href="whatsapp.php" style="text-decoration:none;color:inherit;"><i class="fab fa-whatsapp"></i><span>WhatsApp Center</span></a>
+                        <?php if ($isSuperAdminDash): ?>
+                        <a class="action-card" href="admins.php" style="text-decoration:none;color:inherit;border:1px solid #10b981;"><i class="fas fa-user-shield"></i><span>Super Admin Panel</span></a>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <div class="activity-feed">
@@ -1849,8 +1925,8 @@ $recentActivity = [
         // ================================================================
         document.getElementById('quickAddProduct').addEventListener('click', () => openModal('modalProduct'));
         document.getElementById('quickCreateOrder').addEventListener('click', () => openModal('modalOrder'));
-        document.getElementById('quickNotify').addEventListener('click', () => toast('Notification broadcast sent!', 'success'));
-        document.getElementById('quickReport').addEventListener('click', () => toast('Generating sales report...', 'info'));
+        document.getElementById('quickNotify').addEventListener('click', () => { window.location.href = 'notification.php'; });
+        document.getElementById('quickReport').addEventListener('click', () => { window.location.href = 'reports.php'; });
 
         // Page-specific add buttons
         document.getElementById('productsAddBtn').addEventListener('click', () => openModal('modalProduct'));

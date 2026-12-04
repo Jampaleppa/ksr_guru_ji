@@ -68,7 +68,7 @@ delivery_layout('Earnings', 'earnings', function () {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
     let RANGE = 'week';
 

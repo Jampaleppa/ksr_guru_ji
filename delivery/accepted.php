@@ -26,7 +26,7 @@ delivery_layout('Accepted Orders', 'orders', function () use ($deliveryBoyId) {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
 const deliveryBoyId = <?= json_encode($deliveryBoyId) ?>;
 

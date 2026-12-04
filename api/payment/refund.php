@@ -27,7 +27,7 @@ $action           = trim($_POST['action']              ?? '');
 $providerRefundId = trim($_POST['provider_refund_id']  ?? '');
 $bankRef          = trim($_POST['bank_ref']            ?? '');
 $reason           = trim($_POST['reason'] ?? ($_POST['rejection_reason'] ?? ''));
-$adminId          = (int)$_SESSION['user_id'];
+$adminId          = SecurityManager::getActiveUserId();
 
 if ($refundId < 1 || !in_array($action, ['approve', 'complete', 'reject'], true)) {
     echo json_encode(['success' => false, 'error' => 'refund_id and valid action (approve|complete|reject) required.']); exit;

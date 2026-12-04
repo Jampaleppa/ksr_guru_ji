@@ -88,7 +88,7 @@ delivery_layout('Profile', 'profile', function () {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
     document.getElementById('profForm').addEventListener('submit', async ev => {
         ev.preventDefault();

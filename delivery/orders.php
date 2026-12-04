@@ -51,7 +51,7 @@ delivery_layout('Orders', 'orders', function () {
 <?php
 });
 ?>
-<script src="js/delivery-common.js?v=1"></script>
+<script src="delivery-common.js?v=1"></script>
 <script>
     const STATE = {
         scope: <?= json_encode($scope) ?>,
@@ -109,6 +109,7 @@ delivery_layout('Orders', 'orders', function () {
         </a>
         <div class="dp-ord-f">
             <a class="dp-btn dp-btn-ghost dp-btn-sm" href="order.php?id=${o.id}"><i class="fa-solid fa-eye"></i> Details</a>
+            <a class="dp-btn dp-btn-soft dp-btn-sm" target="_blank" rel="noopener" href="/invoice.php?id=${o.id}"><i class="fa-solid fa-file-invoice"></i> Invoice</a>
             ${wa}
             ${done ? '' : btn}
         </div>
@@ -139,7 +140,18 @@ delivery_layout('Orders', 'orders', function () {
         });
         if (j && j.success) {
             dpToast(j.message || 'Updated');
-            load();
+            if (action === 'accept' && j.whatsapp_customer_link) {
+                const listBox = document.getElementById('orderList');
+                if (listBox) {
+                    const notice = document.createElement('div');
+                    notice.style.cssText = 'margin:10px 12px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #86efac;color:#065f46;font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;';
+                    notice.innerHTML = '<span><strong>Order accepted!</strong> Send customer confirmation + invoice:</span>'
+                        + '<span style="display:flex;gap:6px;"><a class="dp-btn dp-btn-wa dp-btn-sm" target="_blank" rel="noopener" href="' + dpEscape(j.whatsapp_customer_link) + '"><i class="fa-brands fa-whatsapp"></i> WhatsApp Invoice</a>'
+                        + '<a class="dp-btn dp-btn-soft dp-btn-sm" target="_blank" rel="noopener" href="' + dpEscape(j.invoice_url || ('/invoice.php?id=' + id)) + '">Invoice</a></span>';
+                    listBox.prepend(notice);
+                }
+            }
+            setTimeout(load, 300);
         } else dpToast((j && j.error) || 'Failed', 'bad');
     }
 

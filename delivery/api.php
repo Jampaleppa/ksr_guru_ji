@@ -6,6 +6,8 @@
 // ============================================================
 
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/../payment-methods/upi/config.php';
+delivery_ensure_whatsapp_logs_table(delivery_db());
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -228,20 +230,173 @@ try {
             set_order_status($orderId, 'accepted', $id, 'Accepted by ' . delivery_name());
 
             $order = load_order($orderId);
+            $invoiceUrl = $order['invoice_url'] ?? (function_exists('ksr_invoice_url') ? ksr_invoice_url($order, true) : '');
+            $agentPhone = delivery_my_phone();
+            $custWaMsg = delivery_customer_confirm_message($order, delivery_name(), $agentPhone, $invoiceUrl);
+            $custWaLink = delivery_wa_link((string) ($order['phone'] ?? ''), $custWaMsg);
+            $custWaSent = delivery_send_whatsapp((string) ($order['phone'] ?? ''), $custWaMsg, 'order_accepted_customer');
 
-            // Notify the customer + the other two agents
+            // Notify the customer in-app + broadcast claim to other delivery boys
             $customerUserId = (int) scalar($pdo, 'SELECT user_id FROM orders WHERE id = ?', [$orderId]);
             if ($customerUserId > 0) {
                 delivery_notify_user(
                     $customerUserId,
-                    'Delivery agent assigned',
-                    ($order['order_number'] ?? '') . ' — ' . delivery_name() . ' is on the way.',
+                    'Order Confirmed & Delivery Partner Assigned',
+                    ($order['order_number'] ?? '') . ' — ' . delivery_name() . ($agentPhone ? " ({$agentPhone})" : '') . ' accepted your order. Invoice: ' . ($order['invoice_rel_url'] ?? $invoiceUrl),
                     'delivery'
                 );
             }
             broadcast_others($orderId, delivery_name());
 
-            api_out(['success' => true, 'order' => $order, 'message' => 'Order accepted.']);
+            api_out([
+                'success' => true,
+                'order' => $order,
+                'invoice_url' => $invoiceUrl,
+                'customer_message' => $custWaMsg,
+                'whatsapp_customer_link' => $custWaLink,
+                'whatsapp_sent' => $custWaSent,
+                'message' => 'Order accepted! Confirmation & invoice sent to customer.',
+            ]);
+            break;
+
+        // ---------------------------------------------------------
+        // Doorstep payment collection (COD Cash / QR Code / UPI ID)
+        // ---------------------------------------------------------
+        case 'collect_payment':
+            $orderId = (int) ($_POST['id'] ?? 0);
+            $mode    = strtolower(trim((string) ($_POST['mode'] ?? 'cash')));
+            $utrRaw  = trim((string) ($_POST['utr'] ?? ''));
+            $utr     = preg_replace('/[^A-Za-z0-9]/', '', $utrRaw) ?? '';
+            $otpVal  = trim((string) ($_POST['otp'] ?? ''));
+            $notes   = trim((string) ($_POST['notes'] ?? ''));
+
+            if (!in_array($mode, ['cash', 'qr', 'upi'], true)) {
+                api_fail('Invalid payment collection mode. Use cash, qr, or upi.');
+            }
+            if (in_array($mode, ['qr', 'upi'], true) && strlen($utr) < 8) {
+                api_fail('Please enter the customer UPI/QR transaction reference (UTR, minimum 8 characters).', 422);
+            }
+
+            $pdo = delivery_db();
+            $id  = delivery_id();
+            $row = fetch_row('SELECT * FROM orders WHERE id = ? LIMIT 1', [$orderId]);
+            if (!$row) {
+                api_fail('Order not found', 404);
+            }
+            $assigned = (int) ($row['driver_id'] ?: 0) === $id || (int) ($row['delivery_boy_id'] ?: 0) === $id;
+            if (!$assigned && !$row['driver_id'] && !$row['delivery_boy_id']) {
+                set_order_agent($orderId, $id);
+            } elseif (!$assigned) {
+                api_fail('This order belongs to another agent.', 403);
+            }
+
+            // If collecting cash COD and an unverified delivery OTP exists, verify if supplied/required
+            if ($mode === 'cash') {
+                try {
+                    $otpSt = $pdo->prepare('SELECT otp_hash, verified_at FROM delivery_otps WHERE order_id = ? LIMIT 1');
+                    $otpSt->execute([$orderId]);
+                    $otpRow = $otpSt->fetch();
+                    if ($otpRow && empty($otpRow['verified_at'])) {
+                        if ($otpVal === '' || !password_verify($otpVal, (string) $otpRow['otp_hash'])) {
+                            api_fail('Valid 4-digit delivery OTP required for cash collection.', 422);
+                        }
+                        $nowExpr = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+                        $pdo->prepare("UPDATE delivery_otps SET verified_at = {$nowExpr} WHERE order_id = ?")
+                            ->execute([$orderId]);
+                    }
+                } catch (Throwable $ignore) {
+                }
+            }
+
+            $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+            $newPayStatus = ($mode === 'cash') ? 'cod_collected' : 'paid';
+            $newPayMethod = ($mode === 'cash') ? 'cod' : ($mode === 'qr' ? 'upi_qr' : 'upi_direct');
+            $refToSave    = ($mode === 'cash') ? ($utr !== '' ? $utr : ('CASH-' . $orderId . '-' . date('His'))) : $utr;
+
+            if ($utr !== '') {
+                $pdo->prepare('UPDATE orders SET payment_status = ?, payment_method = ?, transaction_id = ? WHERE id = ?')
+                    ->execute([$newPayStatus, $newPayMethod, $refToSave, $orderId]);
+            } else {
+                $pdo->prepare('UPDATE orders SET payment_status = ?, payment_method = ? WHERE id = ?')
+                    ->execute([$newPayStatus, $newPayMethod, $orderId]);
+            }
+
+            // Sync payments table
+            try {
+                $pRow = fetch_row('SELECT id FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1', [$orderId]);
+                $orderAmt = (float) ($row['net_amount'] ?? $row['total'] ?? 0);
+                if ($pRow) {
+                    $pdo->prepare(
+                        "UPDATE payments SET method = ?, gateway = ?, transaction_id = ?, status = ?, collected_at = {$nowSql}, collected_by = ?, collected_amount = ? WHERE id = ?"
+                    )->execute([$newPayMethod, $newPayMethod, $refToSave, $newPayStatus, delivery_name(), $orderAmt, (int) $pRow['id']]);
+                } else {
+                    $pdo->prepare(
+                        "INSERT INTO payments (order_id, amount, method, gateway, transaction_id, status, collected_at, collected_by, collected_amount, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, {$nowSql}, ?, ?, {$nowSql})"
+                    )->execute([$orderId, $orderAmt, $newPayMethod, $newPayMethod, $refToSave, $newPayStatus, delivery_name(), $orderAmt]);
+                }
+            } catch (Throwable $ignore) {
+            }
+
+            // Sync payment_transactions & cod_collections if present
+            try {
+                $ptRow = fetch_row('SELECT id, payment_id, amount_paise, method, status FROM payment_transactions WHERE order_id = ? ORDER BY id DESC LIMIT 1', [$orderId]);
+                if ($ptRow) {
+                    $ptStatus = ($mode === 'cash') ? 'cod_collected' : 'success';
+                    $src = ($mode === 'cash') ? 'delivery_cod' : ('delivery_' . $mode);
+                    if ($mode === 'cash') {
+                        $pdo->prepare("UPDATE payment_transactions SET status = 'cod_collected', verified_by = ?, verified_at = {$nowSql}, verification_source = ? WHERE id = ?")
+                            ->execute([$id, $src, (int) $ptRow['id']]);
+                        $pdo->prepare("UPDATE cod_collections SET collection_status = 'collected', collected_amount_paise = ?, collected_by_partner_id = ?, collected_at = {$nowSql} WHERE payment_transaction_id = ?")
+                            ->execute([(int) $ptRow['amount_paise'], $id, (int) $ptRow['id']]);
+                    } else {
+                        $pdo->prepare("UPDATE payment_transactions SET status = 'success', customer_utr = ?, bank_confirmed_ref = ?, verified_by = ?, verified_at = {$nowSql}, verification_source = ? WHERE id = ?")
+                            ->execute([$refToSave, $refToSave, $id, $src, (int) $ptRow['id']]);
+                    }
+                }
+            } catch (Throwable $ignore) {
+            }
+
+            $labelMap = ['cash' => 'Cash on Delivery', 'qr' => 'Merchant QR Scan', 'upi' => 'UPI ID Transfer'];
+            $tlNote = $labelMap[$mode] . ' collected by ' . delivery_name()
+                . ($utr !== '' ? " (UTR/Ref: {$utr})" : '')
+                . ($notes !== '' ? " — {$notes}" : '');
+            try {
+                $pdo->prepare("INSERT INTO order_timeline (order_id, status, notes, created_by, created_at) VALUES (?, ?, ?, ?, {$nowSql})")
+                    ->execute([$orderId, (string) ($row['status'] ?? 'confirmed'), $tlNote, $id]);
+            } catch (Throwable $ignore) {
+            }
+
+            $updatedOrder = load_order($orderId);
+            $invoiceUrl = $updatedOrder['invoice_url'] ?? '';
+            $paidWaMsg = "*KSR GURU JI — Payment Receipt & Invoice*\n\n"
+                . "Order: *{$updatedOrder['order_number']}*\n"
+                . "Amount Paid: *₹" . number_format((float) ($updatedOrder['total'] ?? 0), 2) . "*\n"
+                . "Mode: *{$labelMap[$mode]}*" . ($utr !== '' ? "\nUTR/Ref: *{$utr}*" : '') . "\n"
+                . "Collected by: " . delivery_name() . "\n"
+                . ($invoiceUrl !== '' ? "Download / View PAID Invoice: {$invoiceUrl}\n" : '')
+                . "\nThank you for shopping with KSR GURU JI!";
+            $waSent = delivery_send_whatsapp((string) ($updatedOrder['phone'] ?? ''), $paidWaMsg, 'payment_collected_invoice');
+            $waLink = delivery_wa_link((string) ($updatedOrder['phone'] ?? ''), $paidWaMsg);
+
+            $custUid = (int) scalar($pdo, 'SELECT user_id FROM orders WHERE id = ?', [$orderId]);
+            if ($custUid > 0) {
+                delivery_notify_user(
+                    $custUid,
+                    'Payment Received (' . $labelMap[$mode] . ')',
+                    ($updatedOrder['order_number'] ?? '') . ' — ₹' . number_format((float) ($updatedOrder['total'] ?? 0), 2) . ' received. Invoice ready.',
+                    'payment'
+                );
+            }
+
+            api_out([
+                'success' => true,
+                'order' => $updatedOrder,
+                'invoice_url' => $invoiceUrl,
+                'whatsapp_customer_link' => $waLink,
+                'whatsapp_sent' => $waSent,
+                'message' => $labelMap[$mode] . ' recorded! Paid invoice sent to customer.',
+            ]);
             break;
 
         // ---------------------------------------------------------
@@ -699,9 +854,10 @@ function set_order_agent(int $orderId, int $agentId): void
 function set_order_status(int $orderId, string $status, ?int $by, string $note = ''): void
 {
     $pdo = delivery_db();
+    $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
     $pdo->prepare('UPDATE orders SET status = ? WHERE id = ?')->execute([$status, $orderId]);
     try {
-        $pdo->prepare('INSERT INTO order_timeline (order_id, status, notes, created_by, created_at) VALUES (?, ?, ?, ?, NOW())')
+        $pdo->prepare("INSERT INTO order_timeline (order_id, status, notes, created_by, created_at) VALUES (?, ?, ?, ?, {$nowSql})")
             ->execute([$orderId, $status, $note, $by]);
     } catch (Throwable $e) {
         error_log('timeline insert: ' . $e->getMessage());
@@ -711,13 +867,14 @@ function set_order_status(int $orderId, string $status, ?int $by, string $note =
 function mark_delivered(int $orderId, int $agentId): void
 {
     $pdo = delivery_db();
-    $pdo->prepare("UPDATE orders SET status = 'delivered', delivered_at = NOW() WHERE id = ?")
+    $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+    $pdo->prepare("UPDATE orders SET status = 'delivered', delivered_at = {$nowSql} WHERE id = ?")
         ->execute([$orderId]);
 
     // COD collected
     try {
         $pdo->prepare(
-            "UPDATE payments SET status = 'cod_collected', collected_at = NOW(), collected_by = ?, collected_amount = amount
+            "UPDATE payments SET status = 'cod_collected', collected_at = {$nowSql}, collected_by = ?, collected_amount = amount
              WHERE order_id = ? AND method = 'cod' AND status <> 'cod_collected'"
         )->execute([delivery_name(), $orderId]);
     } catch (Throwable $e) {
@@ -726,15 +883,56 @@ function mark_delivered(int $orderId, int $agentId): void
 
     try {
         $pdo->prepare(
-            'INSERT INTO order_delivery (order_id, delivery_user_id, delivery_time) VALUES (?, ?, NOW())'
+            "INSERT INTO order_delivery (order_id, delivery_user_id, delivery_time) VALUES (?, ?, {$nowSql})"
         )->execute([$orderId, $agentId]);
     } catch (Throwable $e) {
         // duplicate delivery row — ignore
     }
 }
 
+function delivery_resolve_qr_path(array $upiCfg): string
+{
+    $candidates = [
+        (string) ($upiCfg['qr_image_path'] ?? '/images/ksr_upi_qr.png'),
+        '/images/ksr_upi_qr.png',
+        '/QR.png',
+        '/images/QR.png',
+        '/images/payment_qr.png',
+    ];
+    foreach ($candidates as $rel) {
+        $norm = '/' . ltrim($rel, '/');
+        if (is_file(__DIR__ . '/..' . $norm)) {
+            return $norm;
+        }
+    }
+    return '/images/ksr_upi_qr.png';
+}
+
+function delivery_customer_confirm_message(array $order, string $agentName, string $agentPhone, string $invoiceUrl): string
+{
+    $totalAmt = number_format((float) ($order['net_amount'] ?? $order['total'] ?? 0), 2);
+    $payMethod = strtoupper(str_replace('_', ' ', (string) ($order['payment_method'] ?? 'COD')));
+    $payStatus = strtolower((string) ($order['payment_status'] ?? 'pending'));
+    $payText = in_array($payStatus, ['paid', 'success', 'cod_collected'], true)
+        ? "{$payMethod} (PAID)"
+        : "{$payMethod} (Collect ₹{$totalAmt} on delivery via Cash / QR / UPI)";
+
+    return implode("\n", array_filter([
+        '*KSR GURU JI — Order Confirmed!*',
+        '',
+        'Hello *' . ($order['name'] ?? 'Customer') . '*, your order *' . ($order['order_number'] ?? ('#' . ($order['id'] ?? ''))) . '* has been accepted and is being prepared for delivery.',
+        'Total Amount: *₹' . $totalAmt . '*',
+        'Payment: ' . $payText,
+        'Delivery Partner: *' . $agentName . '*' . ($agentPhone !== '' ? " ({$agentPhone})" : ''),
+        $invoiceUrl !== '' ? 'Invoice Copy: ' . $invoiceUrl : '',
+        '',
+        'Thank you for choosing KSR GURU JI!',
+    ]));
+}
+
 function load_order(int $orderId): ?array
 {
+    $pdo = delivery_db();
     $row = fetch_row(
         'SELECT * FROM orders WHERE id = ?',
         [$orderId]
@@ -754,6 +952,14 @@ function load_order(int $orderId): ?array
         'SELECT method, status, amount, transaction_id FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1',
         [$orderId]
     );
+    try {
+        $row['payment_tx'] = fetch_row(
+            'SELECT payment_id, method, status, amount_paise, customer_utr, bank_confirmed_ref FROM payment_transactions WHERE order_id = ? ORDER BY id DESC LIMIT 1',
+            [$orderId]
+        );
+    } catch (Throwable $ignore) {
+        $row['payment_tx'] = null;
+    }
     if (!empty($row['driver_id'])) {
         $a = fetch_row('SELECT name, phone FROM users WHERE id = ?', [(int) $row['driver_id']]);
         $row['agent_name']  = $a['name'] ?? '—';
@@ -762,6 +968,35 @@ function load_order(int $orderId): ?array
         $row['agent_name']  = 'Unassigned';
         $row['agent_phone'] = '';
     }
+
+    $upiCfg = function_exists('getUpiConfig') ? getUpiConfig($pdo) : [
+        'upi_id' => 'jyampallepparathod-1@oksbi',
+        'merchant_name' => 'KSR GURU JI',
+        'qr_image_path' => '/images/ksr_upi_qr.png',
+    ];
+    $upiId = (string) ($upiCfg['upi_id'] ?? 'jyampallepparathod-1@oksbi');
+    $upiName = (string) ($upiCfg['merchant_name'] ?? 'KSR GURU JI');
+    $amt = number_format((float) ($row['net_amount'] ?? $row['total'] ?? 0), 2, '.', '');
+
+    $row['upi_id'] = $upiId;
+    $row['upi_merchant'] = $upiName;
+    $row['qr_image_path'] = delivery_resolve_qr_path($upiCfg);
+    $row['upi_deep_link'] = 'upi://pay?pa=' . rawurlencode($upiId)
+        . '&pn=' . rawurlencode($upiName)
+        . '&am=' . $amt
+        . '&tn=' . rawurlencode('Order ' . ($row['order_number'] ?? $orderId))
+        . '&cu=INR';
+    $row['invoice_url'] = function_exists('ksr_invoice_url') ? ksr_invoice_url($row, true) : '';
+    $row['invoice_rel_url'] = function_exists('ksr_invoice_url') ? ksr_invoice_url($row, false) : '';
+
+    $confirmText = delivery_customer_confirm_message(
+        $row,
+        (string) ($row['agent_name'] !== 'Unassigned' ? $row['agent_name'] : delivery_name()),
+        (string) ($row['agent_phone'] ?: delivery_my_phone()),
+        $row['invoice_url']
+    );
+    $row['whatsapp_confirm_link'] = delivery_wa_link((string) ($row['phone'] ?? ''), $confirmText);
+
     return $row;
 }
 

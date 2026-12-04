@@ -56,6 +56,9 @@ if (!defined('ADMIN_PAGE_PERMISSION_MAP')) {
         'suppliers'    => 'customers.view',
         'b2b'          => 'customers.view',
         'inventory'    => 'inventory.view',
+        'pricing'      => 'products.view',
+        'suggestions'  => 'products.view',
+        'payments_dashboard' => 'payments.view',
 
         // ---------------------------------------------------------
         // People
@@ -78,15 +81,19 @@ if (!defined('ADMIN_PAGE_PERMISSION_MAP')) {
         // ---------------------------------------------------------
         // Communication
         // ---------------------------------------------------------
-        'notification' => 'notifications.view',
-        'whatsapp'     => 'whatsapp.view',
-        'reports'      => 'reports.view',
+        'notification'  => 'notifications.view',
+        'notifications' => 'notifications.view',
+        'whatsapp'      => 'whatsapp.view',
+        'reports'       => 'reports.view',
 
         // ---------------------------------------------------------
         // System
         // ---------------------------------------------------------
         'admins'       => 'admins.view',   // + hard Super Admin gate in page
+        'staff'        => 'admins.view',
         'audit'        => 'audit.view',
+        'audit_logs'   => 'audit.view',
+        'security'     => 'settings.view',
         'settings'     => 'settings.view',
         'maintenance'  => 'maintenance.view',
     ]);

@@ -11,7 +11,7 @@ use KsrPay\SecurityManager;
 use KsrPay\PaymentManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
+if (!SecurityManager::hasSessionUserOrGuestOrder()) {
     http_response_code(401);
     echo json_encode(['success' => false, 'error' => 'Authentication required.']);
     exit;
@@ -33,7 +33,7 @@ if (!$sec->validateCSRFToken($token)) {
 }
 
 $paymentId = trim($_POST['payment_id'] ?? '');
-$userId    = (int)$_SESSION['user_id'];
+$userId    = SecurityManager::getActiveUserId();
 
 if ($paymentId === '') {
     http_response_code(400);
@@ -58,8 +58,10 @@ try {
         exit;
     }
 
-    // Ownership check
-    if ((int)($payment['user_id'] ?? $payment['order_user_id']) !== $userId) {
+    // Ownership check (supports logged-in owner and guest checkout session)
+    $ownsPayment = ($userId > 0 && ((int)($payment['user_id'] ?? 0) === $userId || (int)($payment['order_user_id'] ?? 0) === $userId))
+        || SecurityManager::canAccessOrder($pdo, (int)$payment['order_id']);
+    if (!$ownsPayment) {
         http_response_code(403);
         echo json_encode(['success' => false, 'error' => 'Access denied.']);
         exit;

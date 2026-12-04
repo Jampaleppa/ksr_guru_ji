@@ -84,6 +84,8 @@ if (!function_exists('getDefaultSettings')) {
                 'sms_integration' => true,
                 'email_integration' => true,
                 'payment_integration' => true,
+                'gemini_api_key' => getenv('GEMINI_API_KEY') ?: '',
+                'gemini_model' => 'gemini-2.5-flash',
                 'api_key' => getenv('KSR_INTERNAL_API_KEY') ?: '',
             ],
             'staff' => [

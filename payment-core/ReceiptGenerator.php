@@ -34,6 +34,7 @@ class ReceiptGenerator
     $stmt = $this->pdo->prepare(
       "SELECT
                 pt.*,
+                o.user_id     AS order_user_id,
                 o.order_number,
                 o.created_at  AS order_date,
                 o.name        AS customer_name,
@@ -46,13 +47,20 @@ class ReceiptGenerator
              FROM payment_transactions pt
              JOIN orders o ON o.id = pt.order_id
              WHERE pt.payment_id = ?
-               AND (pt.user_id = ? OR o.user_id = ?)
                AND pt.status   IN ('success', 'cod_collected')
              LIMIT 1"
     );
-    $stmt->execute([$paymentId, $userId, $userId]);
+    $stmt->execute([$paymentId]);
     $payment = $stmt->fetch(\PDO::FETCH_ASSOC);
     if (!$payment) {
+      return null;
+    }
+    $orderId = (int) ($payment['order_id'] ?? 0);
+    $matchesUser = $userId > 0 && (
+      (int) ($payment['user_id'] ?? 0) === $userId
+      || (int) ($payment['order_user_id'] ?? 0) === $userId
+    );
+    if (!$matchesUser && !SecurityManager::canAccessOrder($this->pdo, $orderId)) {
       return null;
     }
 
@@ -218,11 +226,17 @@ HTML;
       // Protect from direct web access
       @file_put_contents($storageDir . '/.htaccess', "Deny from all\n");
     }
+    if (!is_dir($storageDir) || !is_writable($storageDir)) {
+      $storageDir = sys_get_temp_dir() . '/ksr_receipts';
+      if (!is_dir($storageDir)) {
+        @mkdir($storageDir, 0750, true);
+      }
+    }
 
     $receiptNo = 'RCP-' . strtoupper(substr($paymentId, 4, 12));
     $filename  = $storageDir . '/' . $receiptNo . '.html';
 
-    if (file_put_contents($filename, $html) !== false) {
+    if (@file_put_contents($filename, $html) !== false) {
       return $filename;
     }
 

@@ -19,7 +19,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['update_pri
     $prices  = $_POST['market_price'] ?? [];
     $updated = 0;
     try {
-        $stmt = $pdo->prepare("UPDATE products SET market_price = ?, price = ?, updated_at = NOW() WHERE id = ?");
+        $nowSql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
+        $stmt = $pdo->prepare("UPDATE products SET market_price = ?, price = ?, updated_at = {$nowSql} WHERE id = ?");
         foreach ($prices as $id => $mp) {
             $mp = (float) $mp;
             if ($mp < 0) continue;

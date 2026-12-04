@@ -8,24 +8,27 @@ use KsrPay\PaymentRouter;
 use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) {
-    header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/')); exit;
-}
 
-$userId  = (int)$_SESSION['user_id'];
+$userId  = SecurityManager::getActiveUserId();
 $orderId = (int)($_GET['oid'] ?? 0);
 
 if ($orderId < 1) { header('Location: /'); exit; }
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    if ($userId < 1) {
+        header('Location: /login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'] ?? '/')); exit;
+    }
+    header('Location: /'); exit;
+}
 
-// Load order (server side — verify ownership)
+// Load order (server side — verified ownership above)
 $oStmt = $pdo->prepare(
     "SELECT o.*, COUNT(oi.id) AS item_count
      FROM orders o
      LEFT JOIN order_items oi ON oi.order_id = o.id
-     WHERE o.id = ? AND (o.user_id = ? OR o.user_id IS NULL)
+     WHERE o.id = ?
      GROUP BY o.id LIMIT 1"
 );
-$oStmt->execute([$orderId, $userId]);
+$oStmt->execute([$orderId]);
 $order = $oStmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$order) { header('Location: /'); exit; }
@@ -42,11 +45,21 @@ $iStmt = $pdo->prepare(
 $iStmt->execute([$orderId]);
 $items = $iStmt->fetchAll(PDO::FETCH_ASSOC);
 
-// Enabled payment methods
-$mStmt = $pdo->query(
-    "SELECT code, label, description, icon FROM payment_methods WHERE is_enabled=1 ORDER BY display_order"
-);
-$methods = $mStmt->fetchAll(PDO::FETCH_ASSOC);
+// Enabled payment methods (with resilient fallback if table is empty)
+$methods = [];
+try {
+    $mStmt = $pdo->query(
+        "SELECT code, label, description, icon FROM payment_methods WHERE is_enabled=1 ORDER BY display_order"
+    );
+    $methods = $mStmt ? $mStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+} catch (\Throwable $ignore) {}
+if (empty($methods)) {
+    $methods = [
+        ['code' => 'upi', 'label' => 'UPI / QR Code (GPay, PhonePe, Paytm)', 'description' => 'Pay directly via UPI ID or QR Code (0% fee)', 'icon' => 'fa-qrcode'],
+        ['code' => 'cod', 'label' => 'Cash on Delivery', 'description' => 'Pay cash or scan QR at your doorstep', 'icon' => 'fa-money-bill-wave'],
+        ['code' => 'bank_transfer', 'label' => 'Bank Transfer (NEFT / IMPS)', 'description' => 'Transfer directly to KSR GURU JI SBI account', 'icon' => 'fa-university'],
+    ];
+}
 
 $calc         = new AmountCalculator();
 $sec          = new SecurityManager();
@@ -186,7 +199,7 @@ function selectMethod(code, el) {
   document.getElementById('clientErr').style.display = 'none';
   const btn = document.getElementById('proceedBtn');
   btn.disabled = false;
-  btn.textContent = '→ Pay via ' + el.querySelector('strong').textContent;
+  btn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Pay via ' + el.querySelector('strong').textContent + '</span>';
 }
 
 document.getElementById('payForm').addEventListener('submit', function(e) {

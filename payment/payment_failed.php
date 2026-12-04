@@ -4,9 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/../payment-core/bootstrap.php';
 
 use KsrPay\AmountCalculator;
+use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
 
 $paymentId = trim($_GET['pid'] ?? '');
 $orderId   = (int)($_GET['oid'] ?? 0);
@@ -16,10 +16,16 @@ if ($paymentId !== '') {
     $stmt = $pdo->prepare(
         "SELECT pt.*, o.order_number, o.id AS order_id
          FROM payment_transactions pt JOIN orders o ON o.id = pt.order_id
-         WHERE pt.payment_id = ? AND (pt.user_id = ? OR o.user_id = ?) LIMIT 1"
+         WHERE pt.payment_id = ? LIMIT 1"
     );
-    $stmt->execute([$paymentId, (int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
-    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt->execute([$paymentId]);
+    $cand = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($cand && SecurityManager::canAccessOrder($pdo, (int)$cand['order_id'])) {
+        $payment = $cand;
+    }
+} elseif ($orderId > 0 && !SecurityManager::canAccessOrder($pdo, $orderId)) {
+    if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
+    $orderId = 0;
 }
 $orderId = $payment['order_id'] ?? $orderId;
 $calc    = new AmountCalculator();

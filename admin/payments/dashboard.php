@@ -17,10 +17,11 @@ function qs(PDO $pdo, string $sql, array $p = []): mixed {
     $s = $pdo->prepare($sql); $s->execute($p); return $s->fetchColumn();
 }
 
+$todayDate           = date('Y-m-d');
 $totalCollectedPaise = (int)qs($pdo, "SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected')");
-$todayCollectedPaise = (int)qs($pdo, "SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected') AND DATE(verified_at)=CURDATE()");
+$todayCollectedPaise = (int)qs($pdo, "SELECT COALESCE(SUM(amount_paise),0) FROM payment_transactions WHERE status IN ('success','cod_collected') AND DATE(verified_at)=?", [$todayDate]);
 $pendingUPI          = (int)qs($pdo, "SELECT COUNT(*) FROM payment_transactions WHERE status IN ('upi_awaiting','upi_pending_verification') AND method='upi'");
-$failedToday         = (int)qs($pdo, "SELECT COUNT(*) FROM payment_transactions WHERE status='failed' AND DATE(created_at)=CURDATE()");
+$failedToday         = (int)qs($pdo, "SELECT COUNT(*) FROM payment_transactions WHERE status='failed' AND DATE(created_at)=?", [$todayDate]);
 $pendingRefunds      = (int)qs($pdo, "SELECT COUNT(*) FROM payment_refunds WHERE status='pending'");
 $unmatchedCredits    = (int)qs($pdo, "SELECT COUNT(*) FROM payment_bank_credits WHERE match_status='unmatched'");
 $dupUTRs             = (int)qs($pdo,
@@ -78,7 +79,7 @@ tr:hover{background:#f9f9f9}
 </style>
 </head>
 <body>
-<?php if (file_exists(__DIR__ . '/../../global-header.php')) include __DIR__ . '/../../global-header.php'; ?>
+<?php require_once __DIR__ . '/../inc/payments_nav.php'; ?>
 
 <div class="admin-wrap">
   <h1><i class="fas fa-chart-line"></i> Payment Dashboard</h1>

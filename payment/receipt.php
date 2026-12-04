@@ -4,9 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/../payment-core/bootstrap.php';
 
 use KsrPay\AmountCalculator;
+use KsrPay\SecurityManager;
 
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
-if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
 
 $paymentId = trim($_GET['pid'] ?? '');
 if ($paymentId === '') { header('Location: /'); exit; }
@@ -16,13 +16,16 @@ $stmt = $pdo->prepare(
             o.phone, o.address, o.city, o.state, o.pincode
      FROM payment_transactions pt JOIN orders o ON o.id = pt.order_id
      LEFT JOIN users u ON u.id = pt.user_id
-     WHERE pt.payment_id = ? AND (pt.user_id = ? OR o.user_id = ?)
+     WHERE pt.payment_id = ?
      AND pt.status IN ('success','cod_collected')
      LIMIT 1"
 );
-$stmt->execute([$paymentId, (int)$_SESSION['user_id'], (int)$_SESSION['user_id']]);
+$stmt->execute([$paymentId]);
 $payment = $stmt->fetch(PDO::FETCH_ASSOC);
-if (!$payment) { header('Location: /'); exit; }
+if (!$payment || !SecurityManager::canAccessOrder($pdo, (int)$payment['order_id'])) {
+    if (empty($_SESSION['user_id'])) { header('Location: /login.php'); exit; }
+    header('Location: /'); exit;
+}
 
 $iStmt = $pdo->prepare(
     "SELECT oi.quantity, oi.price, oi.total,

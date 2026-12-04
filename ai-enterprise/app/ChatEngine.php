@@ -20,7 +20,7 @@ class ChatEngine
         'office'   => ['work', 'office', 'job', 'salary', 'HR', 'meeting', 'email', 'tax', 'legal', 'contract', 'company', 'employee', 'resume', 'interview', 'promotion', 'transfer', 'leave', 'policy', 'deadline', 'report', 'presentation', 'client', 'customer', 'complaint', 'invoice', 'payment', 'vendor', 'official', 'government'],
         'programming'=> ['code', 'bug', 'error', 'programming', 'database', 'developer', 'python', 'javascript', 'php', 'html', 'css', 'java', 'c++', 'git', 'api', 'syntax', 'framework', 'frontend', 'backend', 'fullstack', 'react', 'node', 'django', 'laravel', 'sql', 'nosql', 'exception', 'stacktrace'],
         'business' => ['startup', 'marketing', 'sales', 'business', 'funding', 'product', 'company', 'strategy', 'finance', 'revenue', 'profit', 'customer', 'enterprise', 'equity', 'pitch', 'investor', 'growth', 'competitor', 'niche', 'monetize', 'pricing'],
-        'customer_support' => ['ksr guru ji', 'app', 'problem', 'support', 'help', 'login', 'error', 'payment', 'delivery', 'refund', 'account', 'not working', 'issue', 'order', 'website'],
+        'customer_support' => ['ksr', 'guru', 'app', 'problem', 'support', 'help', 'login', 'password', 'payment', 'upi', 'qr', 'utr', 'cod', 'cash', 'bank', 'razorpay', 'delivery', 'shipping', 'charge', 'fee', 'free', 'refund', 'return', 'cancel', 'account', 'issue', 'order', 'track', 'status', 'price', 'rate', 'available', 'product', 'tomato', 'onion', 'milk', 'rice', 'parcel', 'doctor', 'medicine', 'whatsapp', 'invoice', 'bill', 'receipt', 'contact', 'phone', 'ಕನ್ನಡ', 'ಬೆಲೆ', 'ಆರ್ಡರ್'],
     ];
 
     // Intelligent response templates for common topics
@@ -54,9 +54,39 @@ class ChatEngine
     public function __construct(?string $sessionToken = null)
     {
         $this->db = Database::getInstance();
-        $allConfig = require __DIR__ . '/../../config/app.php';
+        $configPath = file_exists(__DIR__ . '/../app.php') ? __DIR__ . '/../app.php' : __DIR__ . '/../../config/app.php';
+        $allConfig = require $configPath;
         $this->config = $allConfig['ai'];
+        if (empty($this->config['gemini_api_key'])) {
+            $envKey = getenv('GEMINI_API_KEY') ?: '';
+            if ($envKey !== '') {
+                $this->config['gemini_api_key'] = $envKey;
+            } else {
+                $this->config['gemini_api_key'] = $this->loadGeminiKeyFromStoreSettings();
+            }
+        }
         $this->sessionToken = $sessionToken ?? bin2hex(random_bytes(32));
+    }
+
+    private function loadGeminiKeyFromStoreSettings(): string
+    {
+        try {
+            $mainDbFile = __DIR__ . '/../../includes/db.php';
+            if (is_file($mainDbFile)) {
+                require_once $mainDbFile;
+                if (function_exists('getDBConnection')) {
+                    $mainPdo = getDBConnection();
+                    $stmt = $mainPdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'gemini_api_key' LIMIT 1");
+                    $stmt->execute();
+                    $val = trim((string)$stmt->fetchColumn());
+                    if ($val !== '') {
+                        return $val;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+        return '';
     }
 
     /**
@@ -293,14 +323,19 @@ class ChatEngine
             }
         }
 
-        // 4. Fallback to Greetings patterns and local KB if offline / key expired
+        // 4. Check live store context (products, prices, order status) before pattern matching
+        $storeMatches = $this->lookupStoreData($message);
+
+        // 5. Fallback to Greetings patterns and local KB if offline / key expired
         $messageLower = strtolower($message);
         foreach ($this->smartResponses as $type => $data) {
             foreach ($data['patterns'] as $pattern) {
-                if (stripos($messageLower, $pattern) !== false) {
+                if (preg_match('/\b' . preg_quote($pattern, '/') . '\b/iu', $messageLower) || mb_stripos($messageLower, $pattern) !== false && mb_strlen($messageLower) <= 25) {
                     $content = $data['responses'][array_rand($data['responses'])];
                     if ($language === 'kn') {
-                        $content = "ಹಲೋ! 👋 KSR GURU JI AI ಅಸಿಸ್ಟೆಂಟ್‌ಗೆ ಸುಸ್ವಾಗತ. ನಾನು ನಿಮಗೆ ಕೆಳಗಿನ ಸಮಸ್ಯೆಗಳಿಗೆ ಸಹಾಯ ಮಾಡಲು ಇಲ್ಲಿದ್ದೇನೆ:\n\n🎓 **ವಿದ್ಯಾರ್ಥಿ ಸಮಸ್ಯೆಗಳು (Students)**\n💼 **ಕಚೇರಿ/ಉದ್ಯೋಗ ಸಮಸ್ಯೆಗಳು (Office)**\n💻 **ಪ್ರೋಗ್ರಾಮಿಂಗ್ ತೊಂದರೆಗಳು (Programming)**\n📈 **ವ್ಯಾಪಾರ ತಂತ್ರಗಳು (Business)**\n🌐 **ಸಾಮಾನ್ಯ ಪ್ರಶ್ನೆಗಳು (General)**\n\nಇಂದು ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?";
+                        $content = "ನಮಸ್ಕಾರ! 🙏 KSR GURU JI ಗ್ರಾಹಕ ಸೇವೆಗೆ ಸುಸ್ವಾಗತ.\n\nನಾನು ನಿಮಗೆ ಇವುಗಳಲ್ಲಿ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ:\n🛒 **ಉತ್ಪನ್ನಗಳು ಮತ್ತು ದೈನಂದಿನ ಬೆಲೆಗಳು**\n📦 **ಆರ್ಡರ್ ಟ್ರ್ಯಾಕಿಂಗ್ ಮತ್ತು ಡೆಲಿವರಿ**\n💳 **UPI, QR, ಬ್ಯಾಂಕ್ ಅಥವಾ COD ಪಾವತಿ ಸಹಾಯ**\n🔄 **ರಿಟರ್ನ್, ರೀಫಂಡ್ ಮತ್ತು ಇನ್‌ವಾಯ್ಸ್**\n\nನಿಮಗೆ ಯಾವ ಸಹಾಯ ಬೇಕು?";
+                    } else {
+                        $content = "Namaste! 🙏 Welcome to **KSR GURU JI Support & AI Assistant**.\n\nI can help you instantly with:\n🛒 **Products & Live Daily Prices**\n📦 **Order Tracking & 45-Min Delivery**\n💳 **UPI / QR Code / Bank Transfer / COD Payment Help**\n🔄 **Returns, Refunds & Invoice Copies**\n🎓💻 **General, Study, Work & Tech Questions**\n\nHow can I assist you today?";
                     }
                     return [
                         'content'    => $content,
@@ -313,7 +348,7 @@ class ChatEngine
             }
         }
 
-        // 5. Search knowledge base
+        // 6. Search knowledge base
         $kbResponse = $this->searchKnowledgeBase($message, $category);
         if ($kbResponse !== null) {
             return [
@@ -325,17 +360,27 @@ class ChatEngine
             ];
         }
 
-        // 6. Intelligent local fallback system
-        return $this->generateSmartFallback($message, $category, $language);
+        // 7. Intelligent local customer support & store fallback
+        return $this->generateSmartFallback($message, $category, $language, $storeMatches);
     }
 
     /**
-     * Search the knowledge base for relevant answers
+     * Search the knowledge base for relevant answers (MySQL + SQLite safe)
      */
     private function searchKnowledgeBase(string $query, string $category): ?array
     {
         try {
-            // Try full-text search first
+            $driver = $this->db->pdo()->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $words = array_filter(preg_split('/\s+/', strtolower($query)), fn($w) => mb_strlen($w) >= 3);
+                if (empty($words)) return null;
+                $like = '%' . reset($words) . '%';
+                $result = $this->db->fetchOne(
+                    "SELECT * FROM ai_knowledge_base WHERE is_active = 1 AND (category = ? OR category = 'general') AND (LOWER(question) LIKE ? OR LOWER(keywords) LIKE ?) ORDER BY priority DESC LIMIT 1",
+                    [$category, $like, $like]
+                );
+                return $result ?: null;
+            }
             $sql = "SELECT *, MATCH(question, keywords) AGAINST(? IN NATURAL LANGUAGE MODE) AS relevance
                     FROM ai_knowledge_base
                     WHERE is_active = 1
@@ -346,7 +391,6 @@ class ChatEngine
             $result = $this->db->fetchOne($sql, [$query, $category, $query]);
 
             if ($result && ($result['relevance'] ?? 0) > 0.5) {
-                // Increment usage count
                 $this->db->execute(
                     "UPDATE ai_knowledge_base SET usage_count = usage_count + 1 WHERE id = ?",
                     [$result['id']]
@@ -361,11 +405,76 @@ class ChatEngine
     }
 
     /**
+     * Lookup live KSR store data (products, daily market rates, and user-owned order status)
+     */
+    private function lookupStoreData(string $message): array
+    {
+        $ctx = ['products' => [], 'order' => null];
+        try {
+            $mainDbFile = __DIR__ . '/../../includes/db.php';
+            if (!is_file($mainDbFile)) return $ctx;
+            require_once $mainDbFile;
+            if (!function_exists('getDBConnection')) return $ctx;
+            $mainPdo = getDBConnection();
+
+            // 1. Order number lookup (scoped strictly to logged-in user or session guest orders)
+            if (preg_match('/\b(KSR-\d{4}-[A-Z0-9-]+)\b/i', $message, $m)) {
+                $ordNo = strtoupper($m[1]);
+                $stmt = $mainPdo->prepare("SELECT id, user_id, order_number, total, status, payment_method, payment_status, created_at FROM orders WHERE UPPER(order_number) = ? LIMIT 1");
+                $stmt->execute([$ordNo]);
+                $ord = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($ord) {
+                    $uid = $_SESSION['user_id'] ?? null;
+                    $guestOrders = array_map('intval', (array)($_SESSION['ksr_guest_orders'] ?? []));
+                    if (($uid !== null && (int)$ord['user_id'] === (int)$uid) || in_array((int)$ord['id'], $guestOrders, true)) {
+                        $ctx['order'] = $ord;
+                    }
+                }
+            }
+
+            // 2. Product / Daily Market Price lookup from keywords
+            $words = array_values(array_filter(
+                preg_split('/[^a-z0-9]+/i', strtolower($message)),
+                fn($w) => strlen($w) >= 3 && !in_array($w, ['the','and','for','with','what','price','cost','rate','have','you','order','track','help','how','can','get','from','ksr','guru'], true)
+            ));
+            if (!empty($words)) {
+                $kw = '%' . $words[0] . '%';
+                try {
+                    $pStmt = $mainPdo->prepare("SELECT name, kn_name, price FROM products WHERE status = 1 AND (LOWER(name) LIKE ? OR LOWER(kn_name) LIKE ?) LIMIT 5");
+                    $pStmt->execute([$kw, $kw]);
+                    foreach ($pStmt->fetchAll(\PDO::FETCH_ASSOC) as $r) {
+                        $ctx['products'][] = ['name' => $r['name'], 'kn' => $r['kn_name'] ?? '', 'price' => (float)$r['price'], 'source' => 'catalog'];
+                    }
+                } catch (\Throwable $ignore) {}
+                try {
+                    $vStmt = $mainPdo->prepare("SELECT name, name_kn, selling_price, display_unit FROM daily_market_prices WHERE (is_available = 1 OR is_active = 1) AND (LOWER(name) LIKE ? OR LOWER(name_kn) LIKE ?) LIMIT 4");
+                    $vStmt->execute([$kw, $kw]);
+                    foreach ($vStmt->fetchAll(\PDO::FETCH_ASSOC) as $r) {
+                        $ctx['products'][] = ['name' => $r['name'] . (!empty($r['display_unit']) ? ' (' . $r['display_unit'] . ')' : ''), 'kn' => $r['name_kn'] ?? '', 'price' => (float)$r['selling_price'], 'source' => 'market'];
+                    }
+                } catch (\Throwable $ignore) {}
+            }
+        } catch (\Throwable $e) {
+            error_log('ChatEngine lookupStoreData: ' . $e->getMessage());
+        }
+        return $ctx;
+    }
+
+    /**
      * Call Google Gemini API (multimodal, multi-turn, with model fallback)
      */
     private function callGeminiAPI(string $message, string $category, string $language = 'en', ?string $model = null, ?array $imageData = null, array $history = []): ?array
     {
         $systemPrompt = $this->getSystemPrompt($category, $language);
+        $storeCtx = $this->lookupStoreData($message);
+        if (!empty($storeCtx['order'])) {
+            $o = $storeCtx['order'];
+            $systemPrompt .= "\n\n[LIVE ORDER DATA FOR THIS USER]\nOrder #{$o['order_number']}: Status={$o['status']}, PaymentMethod={$o['payment_method']}, PaymentStatus={$o['payment_status']}, Total=₹" . number_format((float)$o['total'], 2) . ", Placed={$o['created_at']}.";
+        }
+        if (!empty($storeCtx['products'])) {
+            $lines = array_map(fn($p) => "{$p['name']}: ₹" . number_format($p['price'], 2), array_slice($storeCtx['products'], 0, 6));
+            $systemPrompt .= "\n\n[LIVE STORE PRODUCT MATCHES]\n" . implode('; ', $lines);
+        }
 
         // Build the user turn (text + optional inline image)
         $parts = [];
@@ -653,51 +762,103 @@ class ChatEngine
     }
 
     /**
-     * Generate smart fallback when offline / no API key is available
+     * Generate smart fallback when Gemini API is offline / rate-limited / unconfigured
      */
-    private function generateSmartFallback(string $message, string $category, string $language = 'en'): array
+    private function generateSmartFallback(string $message, string $category, string $language = 'en', array $storeCtx = []): array
     {
-        $categoryLabels = [
-            'student'     => 'Student & Education',
-            'office'      => 'Office & Work',
-            'programming' => 'Programming & Development',
-            'business'    => 'Business & Startups',
-            'customer_support' => 'Customer Support - KSR GURU JI App',
-            'general'     => 'General Query',
-        ];
+        $msgLower = strtolower($message);
 
-        $catLabel = $categoryLabels[$category] ?? 'General';
+        // 1. Live Order Lookup Match
+        if (!empty($storeCtx['order'])) {
+            $o = $storeCtx['order'];
+            $content = $language === 'kn'
+                ? "📦 **ಆರ್ಡರ್ ವಿವರಗಳು: #{$o['order_number']}**\n- ಸ್ಥಿತಿ: **" . strtoupper($o['status']) . "**\n- ಒಟ್ಟು ಮೊತ್ತ: **₹" . number_format((float)$o['total'], 2) . "**\n- ಪಾವತಿ: **" . strtoupper($o['payment_method']) . "** ({$o['payment_status']})\n\nನೇರ ಟ್ರ್ಯಾಕಿಂಗ್‌ಗಾಗಿ `/track-order.php` ಬಳಸಿ ಅಥವಾ WhatsApp (+91-8088584421) ಸಂಪರ್ಕಿಸಿ."
+                : "📦 **Live Order Status: #{$o['order_number']}**\n- **Order Status:** " . ucfirst(str_replace('_', ' ', (string)$o['status'])) . "\n- **Total Amount:** ₹" . number_format((float)$o['total'], 2) . "\n- **Payment:** " . strtoupper((string)$o['payment_method']) . " (`{$o['payment_status']}`)\n\nYou can view live delivery tracking anytime on **Track Order** (`/track-order.php`) or message us on WhatsApp at **+91-8088584421**.";
+            return [
+                'content'    => $content,
+                'model'      => 'ksr-live-support',
+                'provider'   => 'ksr-store',
+                'confidence' => 0.96,
+                'suggestions'=> ['Track another order', 'Payment / UPI help', 'Contact WhatsApp Support'],
+            ];
+        }
+
+        // 2. Live Product & Daily Price Lookup
+        if (!empty($storeCtx['products'])) {
+            $lines = [];
+            foreach (array_slice($storeCtx['products'], 0, 5) as $p) {
+                $knPart = !empty($p['kn']) ? " ({$p['kn']})" : '';
+                $lines[] = "• **{$p['name']}**{$knPart} — **₹" . number_format($p['price'], 2) . "**";
+            }
+            $listStr = implode("\n", $lines);
+            $content = $language === 'kn'
+                ? "🛒 **ಲಭ್ಯವಿರುವ ಉತ್ಪನ್ನಗಳು ಮತ್ತು ಬೆಲೆಗಳು:**\n{$listStr}\n\n₹500 ಕ್ಕಿಂತ ಹೆಚ್ಚಿನ ಆರ್ಡರ್‌ಗಳಿಗೆ **ಉಚಿತ ಡೆಲಿವರಿ** ಲಭ್ಯವಿದೆ (ಇಲ್ಲದಿದ್ದರೆ ₹15). ಇವುಗಳನ್ನು ಬಂಡಿಗೆ ಸೇರಿಸಲು ಹೋಮ್ ಪೇಜ್ ಅಥವಾ ವರ್ಗಗಳ ಪುಟವನ್ನು ಬಳಸಿ!"
+                : "🛒 **Here is what I found in KSR GURU JI Store:**\n{$listStr}\n\nOrders above **₹500** qualify for **Free Delivery** (otherwise ₹15 flat). Search any item from the top bar or browse our 27+ category pages to add directly to your cart!";
+            return [
+                'content'    => $content,
+                'model'      => 'ksr-catalog-search',
+                'provider'   => 'ksr-store',
+                'confidence' => 0.92,
+                'suggestions'=> ['Delivery charges & timing', 'Payment methods available', 'Suggest a missing product'],
+            ];
+        }
+
+        // 3. Intent-based KSR GURU JI Customer Support
+        if (preg_match('/(track|where.*order|my order|status|delivery boy|dispatch)/i', $msgLower)) {
+            $content = $language === 'kn'
+                ? "📦 **ಆರ್ಡರ್ ಟ್ರ್ಯಾಕಿಂಗ್ ಸಹಾಯ:**\n1. ನಿಮ್ಮ ಆರ್ಡರ್ ಸಂಖ್ಯೆ (`KSR-2026-XXXX`) ಯೊಂದಿಗೆ `/track-order.php` ಗೆ ಭೇಟಿ ನೀಡಿ.\n2. ನಿಮ್ಮ **My Orders** (`/orders.php`) ಪುಟದಲ್ಲಿ ಲೈವ್ ಸ್ಥಿತಿಯನ್ನು ನೋಡಬಹುದು.\n3. ಡೆಲಿವರಿ ಬಾಯ್ ಆರ್ಡರ್ ಸ್ವೀಕರಿಸಿದ ತಕ್ಷಣ WhatsApp ದೃಢೀಕರಣ ಮತ್ತು ಇನ್‌ವಾಯ್ಸ್ ಲಭ್ಯವಾಗುತ್ತದೆ.\n\nತುರ್ತು ಸಹಾಯಕ್ಕೆ: **+91-8088584421** (JK) / **+91-8762474406**"
+                : "📦 **How to Track Your KSR GURU JI Order:**\n1. Visit **Track Order** (`/track-order.php`) and enter your Order Number (e.g., `KSR-2026-0001`).\n2. Or open **My Orders** (`/orders.php`) if you're signed in.\n3. As soon as our delivery partner accepts your order, you'll receive a **WhatsApp confirmation & invoice copy**.\n\nNeed urgent help? Call/WhatsApp **+91-8088584421** or **+91-8762474406**.";
+            return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['Payment / UPI help', 'Delivery charges & time', 'Return / Refund policy']];
+        }
+
+        if (preg_match('/(upi|qr|pay|payment|utr|cod|cash|bank|razorpay|gpay|phonepe|paytm)/i', $msgLower)) {
+            $content = $language === 'kn'
+                ? "💳 **KSR GURU JI ಪಾವತಿ ವಿಧಾನಗಳು:**\n- **UPI & QR ಕೋಡ್ (0% ಶುಲ್ಕ):** GPay, PhonePe, Paytm, BHIM ಮೂಲಕ `jyampallepparathod-1@oksbi` ಗೆ ಪಾವತಿಸಿ ಮತ್ತು 12-ಅಂಕಿಯ UTR ನಮೂದಿಸಿ.\n- **Cash on Delivery (COD):** ₹10,000 ವರೆಗಿನ ಆರ್ಡರ್‌ಗಳಿಗೆ ಲಭ್ಯ. ಡೆಲಿವರಿ ಸಮಯದಲ್ಲಿ ನಗದು ಅಥವಾ QR ಮೂಲಕ ಪಾವತಿಸಬಹುದು.\n- **SBI ಬ್ಯಾಂಕ್ ವರ್ಗಾವಣೆ:** NEFT/IMPS ಲಭ್ಯ.\n\nಪಾವತಿ ಸಿಲುಕಿಕೊಂಡಿದ್ದರೆ **Payment Support** (`/payment/support.php`) ಅಥವಾ WhatsApp **+91-8088584421** ಸಂಪರ್ಕಿಸಿ."
+                : "💳 **Payment Methods & Help at KSR GURU JI:**\n- **UPI / QR Code (0% fee):** Pay via Google Pay, PhonePe, Paytm, or BHIM to `jyampallepparathod-1@oksbi` or scan our Merchant QR, then enter your 12-digit UTR.\n- **Cash on Delivery (COD):** Available for orders up to ₹10,000 (you can also pay via Cash or Delivery Boy's QR/UPI at doorstep!).\n- **Bank Transfer (SBI):** NEFT/IMPS supported with instant reference submission.\n- **Stuck Payment?** Visit `/payment/support.php` or message us on WhatsApp **+91-8088584421** with your Order ID & UTR.";
+            return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['How to submit UTR?', 'Request a refund', 'Track my order']];
+        }
+
+        if (preg_match('/(delivery|shipping|fee|charge|time|fast|45|parcel|free)/i', $msgLower)) {
+            $content = $language === 'kn'
+                ? "🚚 **ಡೆಲಿವರಿ ಮಾಹಿತಿ:**\n- **ವೇಗದ ಡೆಲಿವರಿ:** ಸ್ಥಳೀಯ ಆರ್ಡರ್‌ಗಳು **45 ನಿಮಿಷಗಳಲ್ಲಿ** ತಲುಪುತ್ತವೆ (2 PM ಒಳಗಿನ ಆರ್ಡರ್‌ಗಳಿಗೆ ಅದೇ ದಿನ).\n- **ಡೆಲಿವರಿ ಶುಲ್ಕ:** ₹500 ಕ್ಕಿಂತ ಮೇಲ್ಪಟ್ಟ ಆರ್ಡರ್‌ಗಳಿಗೆ **ಉಚಿತ**, ₹500 ಒಳಗೆ ಕೇವಲ **₹15**.\n- **ಪಾರ್ಸೆಲ್ ಸೇವೆ:** Door-to-Door ಸ್ಥಳೀಯ ಪಾರ್ಸೆಲ್ ಸೇವೆ ಕೇವಲ **₹50** (`/categories/parcels.php`)."
+                : "🚚 **KSR GURU JI Delivery & Charges:**\n- **Express Local Delivery:** Delivered within **45 minutes** (same-day delivery for orders before 2 PM).\n- **Delivery Fee:** **FREE** on orders above ₹500; flat **₹15** below ₹500.\n- **Parcel-to-Door Service:** Need to send a local parcel? Fixed **₹50** COD via `/categories/parcels.php`.";
+            return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['Track my order', 'Payment methods available', 'Return / Refund policy']];
+        }
+
+        if (preg_match('/(refund|return|replace|damaged|wrong|cancel)/i', $msgLower)) {
+            $content = $language === 'kn'
+                ? "🔄 **ರಿಟರ್ನ್ ಮತ್ತು ರೀಫಂಡ್ ನೀತಿ:**\n- ಹಾನಿಗೊಳಗಾದ ಅಥವಾ ತಪ್ಪಾದ ವಸ್ತುಗಳಿಗೆ **ಸುಲಭ ರಿಟರ್ನ್** ಲಭ್ಯವಿದೆ.\n- ಪಾವತಿಸಿದ ಆರ್ಡರ್‌ಗಳಿಗೆ 3–5 ಕೆಲಸದ ದಿನಗಳಲ್ಲಿ ರೀಫಂಡ್ ಆಗುತ್ತದೆ.\n- ರೀಫಂಡ್ ವಿನಂತಿಸಲು `/payment/history.php` ಅಥವಾ `/payment/support.php` ಬಳಸಿ, ಅಥವಾ WhatsApp **+91-8088584421** ಗೆ ಸಂಪರ್ಕಿಸಿ."
+                : "🔄 **Returns, Cancellations & Refunds:**\n- **Easy Returns:** Damaged, expired, or wrong items are eligible for immediate replacement or refund.\n- **Refund Timeline:** Verified refunds are processed within **3–5 business days**.\n- **How to Request:** Go to **Payment History** (`/payment/history.php`) → Request Refund, or submit a ticket at `/payment/support.php`, or WhatsApp **+91-8088584421** with your Order ID.";
+            return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['Track my order', 'Contact WhatsApp Support', 'Payment / UPI help']];
+        }
+
+        if (preg_match('/(doctor|medicine|tablet|pharmacy|health|prescription)/i', $msgLower)) {
+            $content = "🩺 **KSR GURU JI Health & Doctor Assist:**\n- Browse medicines & healthcare essentials at `/categories/health-pharmacy.php` or `/WhatsApp/telehealth/medicine/tablet.php`.\n- Book online doctor consultations & upload prescriptions via **Doctor Assist** (`/WhatsApp/telehealth/index.php`).";
+            return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.93, 'suggestions' => ['Open Doctor Assist', 'Delivery charges & time', 'Payment methods available']];
+        }
+
+        $categoryLabels = [
+            'student'          => 'Student & Education',
+            'office'           => 'Office & Work',
+            'programming'      => 'Programming & Development',
+            'business'         => 'Business & Startups',
+            'customer_support' => 'KSR GURU JI Customer Support',
+            'general'          => 'KSR GURU JI Assistant',
+        ];
+        $catLabel = $categoryLabels[$category] ?? 'KSR GURU JI Assistant';
 
         if ($language === 'kn') {
-            $prefix = "ನಾನು ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು **{$catLabel}** ಗೆ ಸಂಬಂಧಿಸಿದ್ದು ಎಂದು ಗುರುತಿಸಿದ್ದೇನೆ.\n\n";
-            $tips = match ($category) {
-                'student' => "📚 **ವಿದ್ಯಾರ್ಥಿ ಸಂಪನ್ಮೂಲಗಳು**\n- Khan Academy (ವಿಷಯಗಳ ವಿವರಣೆ)\n- NPTEL (ಭಾರತೀಯ ವಿಶ್ವವಿದ್ಯಾಲಯ ಶಿಕ್ಷಣ)\n- ವಾರಕ್ಕೊಮ್ಮೆ ವೇಳಾಪಟ್ಟಿ ತಯಾರಿಸಿ ಅಧ್ಯಯನ ಮಾಡಿ.\n- ಗೊಂದಲವಿರುವ ಸೂತ್ರಗಳನ್ನು ದಿನವೂ ಬರೆದು ಅಭ್ಯಾಸ ಮಾಡಿ.",
-                'office' => "💼 **ಕಚೇರಿ ಸಲಹೆಗಳು**\n- ವೃತ್ತಿಪರ ಇಮೇಲ್ ಇತಿಹಾಸ ಕಾಪಾಡಿ.\n- ಸಹೋದ್ಯೋಗಿಗಳೊಂದಿಗೆ ಸ್ಪಷ್ಟ ಸಂವಹನ ನಡೆಸಿ.\n- ಯಾವುದೇ ಕಚೇರಿ ವಹಿವಾಟುಗಳಿಗೆ ಲಿಖಿತ ದಾಖಲೆಗಳನ್ನು ಇಟ್ಟುಕೊಳ್ಳಿ.",
-                'programming' => "💻 **ಪ್ರೋಗ್ರಾಮಿಂಗ್ ಮತ್ತು ಕೋಡಿಂಗ್**\n- StackOverflow ಮತ್ತು ಅಧಿಕೃತ ಡಾಕ್ಯುಮೆಂಟ್ಸ್ ನೋಡಿ.\n- ದೋಷಗಳನ್ನು ಹುಡುಕಲು 'Stack Trace' ಗಮನಿಸಿ.\n- ಕೋಡಿಂಗ್ ಮಾಡುವಾಗ ಸಣ್ಣ ಸಣ್ಣ ಫಂಕ್ಷನ್‌ಗಳಾಗಿ ವಿಂಗಡಿಸಿ.",
-                'business' => "📈 **ವ್ಯಾಪಾರ ಮತ್ತು ಸ್ಟಾರ್ಟ್ಅಪ್**\n- ಗ್ರಾಹಕರ ಆಸಕ್ತಿಗಳನ್ನು ಮೊದಲು ವಿಶ್ಲೇಷಿಸಿ.\n- ಬಂಡವಾಳ ಮತ್ತು ಮಾಸಿಕ ವೆಚ್ಚಗಳ ಲೆಕ್ಕಾಚಾರ ಸ್ಪಷ್ಟವಾಗಿರಲಿ.\n- ಡಿಜಿಟಲ್ ಮಾರ್ಕೆಟಿಂಗ್ ಬಳಕೆ ಆರಂಭಿಸಿ.",
-                'customer_support' => "🎧 **KSR GURU JI ಗ್ರಾಹಕ ಸೇವೆ**\n- ನಿಮ್ಮ ಖಾತೆಯ ಲಾಗಿನ್ ತೊಂದರೆಗೆ 'ಪಾಸ್ವರ್ಡ್ ಮರೆತಿದ್ದೀರಾ' ಲಿಂಕ್ ಬಳಸಿ.\n- ಆರ್ಡರ್ ಅಥವಾ ಡೆಲಿವರಿ ಸಂಬಂಧಿತ ಸಮಸ್ಯೆಗಳಿದ್ದರೆ ಆರ್ಡರ್ ಪುಟದಿಂದ ದೂರು ನೀಡಿ.\n- ನಾವು ಯಾವುದೇ ಸಮಸ್ಯೆಗೆ ಶೀಘ್ರ ಪರಿಹಾರ ಒದಗಿಸುತ್ತೇವೆ.",
-                default => "🌟 **ನಾನು ಕೆಳಗಿನ ವಿಭಾಗಗಳಲ್ಲಿ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ:**\n- 🎓 ವಿದ್ಯಾರ್ಥಿ ಪ್ರಶ್ನೆಗಳು\n- 💼 ಕಚೇರಿ ಇಮೇಲ್ ಮತ್ತು ಸಲಹೆಗಳು\n- 💻 ಸಾಫ್ಟ್‌ವೇರ್ ಮತ್ತು ಪ್ರೋಗ್ರಾಮಿಂಗ್ ದೋಷಗಳು\n- 📈 ವ್ಯಾಪಾರ ಮತ್ತು ಮಾರ್ಕೆಟಿಂಗ್ ತಂತ್ರಗಳು\n- 🎧 KSR GURU JI ಆಪ್ ಗ್ರಾಹಕ ಸೇವೆ",
-            };
-            $content = $prefix . $tips . "\n\n---\n💬 *Open Source AI ಹಾಗೂ Gemini API ಕೀಲಿಯನ್ನು ಸೆಟಪ್ ಮಾಡಿದ ನಂತರ ಇನ್ನಷ್ಟು ನಿಖರವಾದ ಉತ್ತರಗಳು ಲಭ್ಯವಾಗುತ್ತವೆ.*";
+            $content = "🙏 **{$catLabel} ಸಹಾಯ ಕೇಂದ್ರ**\n\nನಾನು ನಿಮಗೆ ಇವುಗಳಲ್ಲಿ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ:\n- 📦 **ಆರ್ಡರ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ:** ನಿಮ್ಮ ಆರ್ಡರ್ ಸಂಖ್ಯೆ (ಉದಾ: `KSR-2026-0001`) ಟೈಪ್ ಮಾಡಿ\n- 🛒 **ಉತ್ಪನ್ನ ಬೆಲೆ ತಿಳಿಯಿರಿ:** ಯಾವುದೇ ವಸ್ತುವಿನ ಹೆಸರು (ಉದಾ: `Tomato`, `Milk`, `Rice`) ಕೇಳಿ\n- 💳 **ಪಾವತಿ ಸಹಾಯ:** UPI, QR, ಬ್ಯಾಂಕ್ ಅಥವಾ COD ವಿವರಗಳು\n- 🔄 **ರಿಟರ್ನ್ / ರೀಫಂಡ್:** `/payment/support.php` ಅಥವಾ WhatsApp **+91-8088584421**\n\nದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಇನ್ನಷ್ಟು ವಿವರವಾಗಿ ತಿಳಿಸಿ!";
         } else {
-            $prefix = "I understand you have a **{$catLabel}** related question.\n\n";
-            $tips = match ($category) {
-                'student' => "📚 **Study Resources**\n- YouTube Academic Explanations, Khan Academy, and NPTEL.\n- Create short study blocks (Pomodoro technique: 25 min focus, 5 min break).\n- Solve mock test papers weekly.",
-                'office' => "💼 **Professional Resources**\n- LinkedIn Learning & HR Help portals.\n- Double check emails before hitting send.\n- Maintain absolute clarity on task deadlines & status templates.",
-                'programming' => "💻 **Developer Tips & Resources**\n- Keep functions modular and write unit tests.\n- Use developer debug tools / print logs to narrow down anomalies.\n- Search official docs, stackoverflow, or developer forums for library usage.",
-                'business' => "📈 **Startup & Business Core**\n- Validate ideas using Customer Discovery (interviews).\n- Create a simple page MVP to check user traction before build.\n- Ensure strict accounting of monthly cash burns.",
-                'customer_support' => "🎧 **KSR GURU JI Customer Support**\n- For login issues, please use the 'Forgot Password' flow.\n- For pending orders or delivery problems, visit the 'Orders' dashboard to track or report.\n- We are committed to solving your KSR GURU JI app issues as quickly as possible.",
-                default => "🌟 **I am here to solve problems across:**\n- 🎓 Student Challenges\n- 💼 Corporate Workflows\n- 💻 Programming Diagnostics\n- 📈 Marketing & Business Strategy\n- 🎧 KSR GURU JI Customer Support",
-            };
-            $content = $prefix . $tips . "\n\n---\n💬 *Please connect an open-source AI endpoint via Ollama or set your Google Gemini API Key in `config/app.php` to access advanced, dynamic explanations!*";
+            $content = "🙏 **KSR GURU JI Customer Support & AI**\n\nI can help you right away with:\n- 📦 **Order Status:** Paste your Order ID (e.g., `KSR-2026-0001`) to check status\n- 🛒 **Product & Price Check:** Ask for any product (e.g., *\"price of tomato\"*, *\"milk\"*, *\"rice\"*)\n- 💳 **Payments & UTR Help:** UPI (`jyampallepparathod-1@oksbi`), QR Code, Bank Transfer, or COD\n- 🚚 **Delivery & Returns:** 45-min delivery, free above ₹500 (₹15 below), easy refunds\n- 📞 **Direct Human Support:** WhatsApp **+91-8088584421** / **+91-8762474406**\n\nTell me what you need help with!";
         }
 
         return [
             'content'    => $content,
-            'model'      => 'builtin-smart',
-            'provider'   => 'builtin',
-            'confidence' => 0.70,
-            'suggestions'=> $this->getSuggestions($category),
+            'model'      => 'ksr-support-smart',
+            'provider'   => 'ksr-support',
+            'confidence' => 0.85,
+            'suggestions'=> $this->getSuggestions('customer_support'),
         ];
     }
 
@@ -706,24 +867,28 @@ class ChatEngine
      */
     private function getSystemPrompt(string $category, string $language = 'en'): string
     {
-        $base = "You are KSR GURU JI AI Assistant, an elite, empathetic, and highly knowledgeable AI for India and Kannada-speaking users. ";
-        $base .= "You help users solve real problems across education, work/office, programming, business, health and general life. ";
-        $base .= "Always give practical, step-by-step, actionable advice with concrete examples. ";
-        $base .= "Use clean markdown: headings (##), bold (**text**), numbered and bulleted lists, and fenced code blocks for code. ";
-        $base .= "Keep answers well-structured and complete — do not cut off mid-explanation. ";
+        $base = "You are **KSR GURU JI AI Customer Support & Smart Assistant**, the official AI assistant for the KSR GURU JI store (Gajendragad, Karnataka, India). ";
+        $base .= "Store facts you know accurately:\n";
+        $base .= "- Store Name: KSR GURU JI (ನಮ್ಮ ಅಂಗಡಿ) | Support Phone/WhatsApp: +91-8088584421 (JK) & +91-8762474406.\n";
+        $base .= "- Delivery: 45-minute express local delivery; ₹15 delivery fee (FREE on orders above ₹500). Parcel-to-Door local service is ₹50 fixed COD (/categories/parcels.php).\n";
+        $base .= "- Payments: Cash on Delivery (up to ₹10,000), Direct UPI (jyampallepparathod-1@oksbi) & Merchant QR Code (0% fee, submit 12-digit UTR), SBI Bank Transfer (NEFT/IMPS), and Razorpay.\n";
+        $base .= "- Tracking & Invoices: Customers can track orders at /track-order.php or /orders.php, and receive WhatsApp confirmation + invoice copy from the delivery partner upon acceptance.\n";
+        $base .= "- Other Services: 27+ grocery & household categories, Suggestion Box (/suggestion-box.php) for requesting missing products, and Doctor Assist Telehealth (/WhatsApp/telehealth/index.php).\n";
+        $base .= "- Returns & Refunds: Easy replacement/refund for damaged or wrong items via /payment/history.php or /payment/support.php within 3–5 business days.\n";
+        $base .= "Always give warm, concise, practical, step-by-step answers using clean markdown. ";
         if ($language == 'kn') {
-            $base .= "IMPORTANT: You MUST respond strictly in the KANNADA language (ಕನ್ನಡ). If the user asks for code, keep code keywords/syntax in English but write explanations, line-by-line breakdowns and code comments in Kannada. Be polite. ";
+            $base .= "IMPORTANT: Respond strictly in KANNADA (ಕನ್ನಡ), keeping URLs, order IDs, and code identifiers in English. ";
         } else {
-            $base .= "You respond in clear, well-formatted English. Be polite, encouraging and thorough. ";
+            $base .= "Respond in clear, polite, helpful English (and include Kannada greetings/labels naturally when helpful). ";
         }
 
         return match ($category) {
-            'student'  => $base . "The user has a STUDENT/EDUCATION related question. Focus on study techniques, exam strategy, career guidance, university preparation, scholarships and assignments.",
-            'office'   => $base . "The user has an OFFICE/WORK related question. Focus on workplace issues, professional communication, resumes, interviews, HR policies and productivity.",
-            'programming' => $base . "The user has a PROGRAMMING/CODING query. Provide working code samples in fenced blocks, explain the reasoning, debug errors from stack traces, and suggest refactoring and database query improvements.",
-            'business' => $base . "The user has a BUSINESS/STARTUP/E-COMMERCE query. Focus on marketing channels, sales funnels, accounting, idea validation, pricing, growth and customer discovery.",
-            'customer_support' => $base . "The user has a CUSTOMER SUPPORT query strictly regarding the 'KSR GURU JI App'. Provide precise, empathetic support steps for app crashes, login problems, payment issues, refunds, delivery tracking, order status and account settings. Always reassure them their issue will be resolved and, where relevant, tell them to use the app's Support/Track Order pages.",
-            default    => $base . "Detect their concern and provide the best possible multi-faceted advice. Answer any question as a helpful, knowledgeable assistant.",
+            'student'  => $base . "The user has a STUDENT/EDUCATION question. Provide clear study strategies and examples.",
+            'office'   => $base . "The user has an OFFICE/WORK question. Provide professional templates and actionable tips.",
+            'programming' => $base . "The user has a PROGRAMMING/CODING query. Provide clean working code in fenced blocks and clear debugging steps.",
+            'business' => $base . "The user has a BUSINESS/E-COMMERCE query. Provide practical strategy and financial clarity.",
+            'customer_support' => $base . "The user has a CUSTOMER SUPPORT query about KSR GURU JI. Resolve their issue clearly using the exact store links, payment options, delivery policy, and live order/product context provided.",
+            default    => $base . "Help the customer with anything they ask—whether shopping, order/payment support, product availability, or general questions.",
         };
     }
 
@@ -737,17 +902,14 @@ class ChatEngine
                 "How to prepare for competitive exams?",
                 "Best time management tips for students",
                 "How to improve concentration?",
-                "Career guidance for computer science",
             ],
             'office' => [
                 "How to write a professional email?",
                 "Workplace conflict resolution tips",
-                "How to prepare for a performance review?",
                 "Tips for speaking confidently in meetings",
             ],
             'programming' => [
                 "What is the difference between SQL and NoSQL?",
-                "Help me debug 'NullPointerException' in Java",
                 "How to structure a clean REST API?",
                 "Best practices for web application security",
             ],
@@ -755,23 +917,15 @@ class ChatEngine
                 "How to validate a startup idea?",
                 "Growth marketing strategies for e-commerce",
                 "What is a cash flow statement?",
-                "How to pitch my product to investors?",
-            ],
-            'customer_support' => [
-                "My payment got stuck, refund help?",
-                "How to track my recent order in the KSR app?",
-                "I am facing login issues in the app.",
-                "How do I update my profile details?",
             ],
             default => [
-                "I have a problem with the KSR GURU JI app.",
-                "Can you solve a complex math problem?",
-                "Give me tips for time management.",
-                "What can you help me with?",
+                "Track my order status",
+                "Payment / UPI / QR help",
+                "Delivery charges & timing",
+                "Return & refund policy",
             ],
         };
 
-        shuffle($suggestions);
         return array_slice($suggestions, 0, 3);
     }
 

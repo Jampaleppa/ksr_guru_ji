@@ -13,19 +13,20 @@ use KsrPay\AmountCalculator;
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
-if (empty($_SESSION['user_id'])) {
-    header('Location: /login.php');
-    exit;
-}
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: /');
     exit;
 }
 
-$userId  = (int)$_SESSION['user_id'];
+$userId  = SecurityManager::getActiveUserId();
 $sec     = new SecurityManager();
 $orderId = (int)($_POST['order_id'] ?? 0);
 $method  = trim($_POST['method'] ?? '');
+
+if (!SecurityManager::canAccessOrder($pdo, $orderId)) {
+    header('Location: /login.php?redirect=' . urlencode('/payment/index.php?oid=' . $orderId));
+    exit;
+}
 
 // CSRF
 $csrfToken = $_POST['csrf_token'] ?? '';
@@ -40,8 +41,8 @@ if ($orderId < 1 || !in_array($method, ['upi', 'cod', 'bank_transfer'], true)) {
 }
 
 // Enforce method & COD cap eligibility before creating transaction
-$oStmt = $pdo->prepare("SELECT net_amount, total FROM orders WHERE id = ? AND (user_id = ? OR user_id IS NULL) LIMIT 1");
-$oStmt->execute([$orderId, $userId]);
+$oStmt = $pdo->prepare("SELECT net_amount, total FROM orders WHERE id = ? LIMIT 1");
+$oStmt->execute([$orderId]);
 $oRow = $oStmt->fetch(PDO::FETCH_ASSOC);
 if ($oRow) {
     $rawAmt = (!empty($oRow['net_amount']) && (float)$oRow['net_amount'] > 0) ? (float)$oRow['net_amount'] : (float)($oRow['total'] ?? 0);
