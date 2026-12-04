@@ -71,6 +71,17 @@ if (!function_exists('ksr_google_console_settings')) {
             'google_analytics_id'      => ksr_extract_ga_measurement_id((string) (getenv('GA_MEASUREMENT_ID') ?: getenv('GOOGLE_ANALYTICS_ID') ?: '')),
         ];
 
+        if ($cfg['google_verification_file'] === '') {
+            $rootGvFiles = glob(dirname(__DIR__) . '/google*.html') ?: [];
+            foreach ($rootGvFiles as $gf) {
+                $cand = ksr_extract_google_verification_filename(basename($gf));
+                if ($cand !== '') {
+                    $cfg['google_verification_file'] = $cand;
+                    break;
+                }
+            }
+        }
+
         try {
             if (!$pdo instanceof PDO && function_exists('getDBConnection')) {
                 $pdo = getDBConnection();
