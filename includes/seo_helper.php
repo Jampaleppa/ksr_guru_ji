@@ -6,12 +6,21 @@
 if (!function_exists('ksr_site_base_url')) {
     function ksr_site_base_url(): string
     {
+        $trustedProxyHosts = [
+            'ksrguruji.vercel.app',
+            'ksrguruji-3rpi.vercel.app',
+            'ksr-guru-ji.netlify.app',
+            'ksr-guru-ji.pages.dev',
+        ];
+        $originHost = strtolower(trim((string) ($_SERVER['HTTP_X_KSR_ORIGIN_HOST'] ?? '')));
         $forwardedHost = trim((string) ($_SERVER['HTTP_X_FORWARDED_HOST'] ?? ''));
         if ($forwardedHost !== '') {
-            $forwardedHost = trim(explode(',', $forwardedHost)[0]);
+            $forwardedHost = strtolower(trim(explode(',', $forwardedHost)[0]));
         }
         $host = '';
-        if ($forwardedHost !== '' && preg_match('/^[a-z0-9.\-:]+$/i', $forwardedHost)) {
+        if ($originHost !== '' && in_array($originHost, $trustedProxyHosts, true)) {
+            $host = $originHost;
+        } elseif ($forwardedHost !== '' && preg_match('/^[a-z0-9.\-:]+$/i', $forwardedHost)) {
             $host = $forwardedHost;
         } elseif (!empty($_SERVER['HTTP_HOST']) && preg_match('/^[a-z0-9.\-:]+$/i', (string) $_SERVER['HTTP_HOST'])) {
             $host = (string) $_SERVER['HTTP_HOST'];
@@ -20,6 +29,7 @@ if (!function_exists('ksr_site_base_url')) {
             return 'https://ksrguruji.vercel.app';
         }
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_KSR_ORIGIN_PROTO'] ?? '') === 'https')
             || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
             || (!str_contains($host, 'localhost') && !str_contains($host, '127.0.0.1'));
         return ($isHttps ? 'https' : 'http') . '://' . $host;

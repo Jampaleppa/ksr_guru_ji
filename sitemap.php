@@ -4,7 +4,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/seo_helper.php';
 
 header('Content-Type: application/xml; charset=utf-8');
-header('Cache-Control: public, max-age=3600');
+header('Vary: Host, X-Ksr-Origin-Host');
+header('Cache-Control: public, max-age=300, must-revalidate');
 
 $baseUrl = rtrim(ksr_site_base_url(), '/');
 $today = date('Y-m-d');
