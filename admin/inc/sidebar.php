@@ -397,6 +397,14 @@ if (!function_exists('e')) {
                 <span>B2B Wholesale</span>
             </a>
             <?php endif; ?>
+            <?php if ($adminCan('b2b-marketplace')): ?>
+            <a
+                href="/admin/b2b-marketplace.php"
+                class="nav-item <?= sidebarActive('b2b-marketplace', $currentPage) ?>">
+                <i class="fas fa-store"></i>
+                <span>B2B 10K Marketplace</span>
+            </a>
+            <?php endif; ?>
 
             <?php if ($adminCan('payments')): ?>
             <a

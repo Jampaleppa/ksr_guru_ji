@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../payment-core/bootstrap.php';
 
+use KsrPay\AmountCalculator;
 use KsrPay\PaymentManager;
+use KsrPay\PaymentMethodEvaluator;
 use KsrPay\IdempotencyManager;
 use KsrPay\SecurityManager;
 
@@ -21,8 +23,8 @@ if (session_status() === PHP_SESSION_NONE) { session_start(); }
 $body = json_decode(file_get_contents('php://input'), true) ?? $_POST;
 
 $orderId        = (int)($body['order_id']        ?? 0);
-$method         = trim($body['payment_method']   ?? '');
-$idempotencyKey = trim($body['idempotency_key']  ?? '');
+$method         = strtolower(trim((string)($body['payment_method'] ?? '')));
+$idempotencyKey = trim((string)($body['idempotency_key'] ?? ''));
 $userId         = SecurityManager::getActiveUserId();
 
 if ($userId < 1 && !SecurityManager::canAccessOrder($pdo, $orderId)) {
@@ -31,12 +33,63 @@ if ($userId < 1 && !SecurityManager::canAccessOrder($pdo, $orderId)) {
 }
 
 if ($orderId < 1 || $method === '') {
+    http_response_code(400);
     echo json_encode(['success' => false, 'error' => 'order_id and payment_method are required.']); exit;
+}
+
+// Enforce real-time method eligibility server-side using authoritative order data
+try {
+    $oStmt = $pdo->prepare("SELECT * FROM orders WHERE id = ? LIMIT 1");
+    $oStmt->execute([$orderId]);
+    $orderRow = $oStmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$orderRow || !SecurityManager::canAccessOrder($pdo, $orderId)) {
+        http_response_code(404);
+        echo json_encode(['success' => false, 'error' => "Order #{$orderId} not found or access denied."]); exit;
+    }
+
+    $rawAmt = (!empty($orderRow['net_amount']) && (float)$orderRow['net_amount'] > 0)
+        ? (float)$orderRow['net_amount']
+        : (float)($orderRow['total'] ?? 0);
+    $amountPaise = AmountCalculator::toPaise($rawAmt);
+
+    $evalCtx = [
+        'amount_paise'   => $amountPaise,
+        'currency'       => (string)($body['currency'] ?? 'INR'),
+        'user_id'        => $userId,
+        'is_guest'       => ($userId < 1),
+        'pincode'        => (string)($orderRow['pincode'] ?? $body['pincode'] ?? ''),
+        'service_type'   => (string)($orderRow['order_type'] ?? $body['service_type'] ?? 'grocery'),
+        'shipping_state' => (string)($body['shipping_state'] ?? 'standard'),
+    ];
+    if (array_key_exists('cod_serviceable', $body) && $body['cod_serviceable'] !== '') {
+        $evalCtx['cod_serviceable'] = in_array(strtolower((string)$body['cod_serviceable']), ['1', 'true', 'yes'], true);
+    }
+
+    $evaluator = new PaymentMethodEvaluator($pdo);
+    $eval      = $evaluator->evaluateOne($method, $evalCtx);
+
+    if (empty($eval['available'])) {
+        http_response_code(422);
+        echo json_encode([
+            'success'     => false,
+            'error'       => $eval['reason'] ?: 'Selected payment method is not available for this order.',
+            'reason'      => $eval['reason'],
+            'reason_code' => $eval['reason_code'],
+            'method'      => $method,
+        ]);
+        exit;
+    }
+} catch (\Throwable $e) {
+    error_log('api/payment/create eligibility check error: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => 'Unable to validate payment method eligibility.']);
+    exit;
 }
 
 // Auto-generate idempotency key if not provided
 if ($idempotencyKey === '') {
-    $idem          = new IdempotencyManager($pdo);
+    $idem           = new IdempotencyManager($pdo);
     $idempotencyKey = $idem->generate($orderId, $userId, $method);
 }
 
@@ -45,10 +98,10 @@ try {
     $result = $mgr->createPayment($orderId, $userId, $method, $idempotencyKey);
 
     $instructions = match ($method) {
-        'upi'          => ['action' => 'redirect', 'url' => "/payment-methods/upi/merchant_qr.php?pid={$result['payment_id']}&oid={$orderId}"],
-        'cod'          => ['action' => 'redirect', 'url' => "/payment-methods/cod/create_collection.php?pid={$result['payment_id']}&oid={$orderId}"],
-        'bank_transfer'=> ['action' => 'redirect', 'url' => "/payment-methods/bank-transfer/instructions.php?pid={$result['payment_id']}&oid={$orderId}"],
-        default        => ['action' => 'redirect', 'url' => "/payment/index.php?oid={$orderId}"],
+        'upi'           => ['action' => 'redirect', 'url' => "/payment-methods/upi/merchant_qr.php?pid={$result['payment_id']}&oid={$orderId}"],
+        'cod'           => ['action' => 'redirect', 'url' => "/payment-methods/cod/create_collection.php?pid={$result['payment_id']}&oid={$orderId}"],
+        'bank_transfer' => ['action' => 'redirect', 'url' => "/payment-methods/bank-transfer/instructions.php?pid={$result['payment_id']}&oid={$orderId}"],
+        default         => ['action' => 'redirect', 'url' => "/payment/index.php?oid={$orderId}"],
     };
 
     echo json_encode([
@@ -62,10 +115,10 @@ try {
         'instructions' => $instructions,
     ]);
 } catch (\InvalidArgumentException $e) {
+    http_response_code(422);
     echo json_encode(['success' => false, 'error' => $e->getMessage()]);
 } catch (\Throwable $e) {
     error_log('api/payment/create error: ' . $e->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'error' => 'Server error. Please try again.']);
 }
-

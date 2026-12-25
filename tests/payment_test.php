@@ -249,9 +249,89 @@ runPayTest("RefundManager processes refund request and approval workflow", funct
     if ($refundId <= 0) return false;
 
     $approved = $refMgr->approveRefund($refundId, 1);
+    // Reject completion with no bank/provider reference
+    $noProofRejected = ($refMgr->completeRefund($refundId, 1, null, null) === false);
     $completed = $refMgr->completeRefund($refundId, 1, 'SBI-REV-987654');
 
-    return $approved && $completed;
+    return $approved && $noProofRejected && $completed;
+});
+
+runPayTest("ReconciliationManager rejects amount mismatch by default and requires documented override", function() use ($pdo) {
+    $orderNum = 'ORD-MISMATCH-' . bin2hex(random_bytes(5));
+    $pdo->prepare("INSERT INTO orders (user_id, order_number, total, net_amount, status, payment_status)
+                   VALUES (1, ?, 500.00, 500.00, 'pending', 'pending')")->execute([$orderNum]);
+    $orderId = (int)$pdo->lastInsertId();
+
+    $pm = new PaymentManager($pdo);
+    $res = $pm->createPayment($orderId, 1, 'upi', 'idemp-mm-' . bin2hex(random_bytes(5)));
+    $pid = $res['payment_id'];
+    $pm->transition($pid, 'upi_awaiting', ['notes' => 'Test UTR']);
+
+    $rm = new ReconciliationManager($pdo, new AuditLogger($pdo));
+    $creditId = $rm->importCredit([
+        'credit_date'  => date('Y-m-d'),
+        'bank_ref'     => 'MM-REF-' . bin2hex(random_bytes(5)),
+        'utr'          => '888877776666',
+        'narration'    => 'Underpaid UPI test',
+        'amount_paise' => 40000, // ₹400 vs ₹500 expected
+    ], 1);
+
+    // Default match MUST reject mismatch and leave bank credit unmatched
+    $rejectedDefault = ($rm->matchCredit($creditId, $pid, 1, 'Admin attempt') === false);
+    // Short override reason (<15 chars) MUST also be rejected
+    $rejectedShort   = ($rm->matchCredit($creditId, $pid, 1, '', true, 'too short') === false);
+    // Authorized documented override (>=15 chars) succeeds
+    $allowedOverride = ($rm->matchCredit($creditId, $pid, 1, '', true, 'Approved short-payment coupon adjustment ticket #991') === true);
+
+    return $rejectedDefault && $rejectedShort && $allowedOverride;
+});
+
+runPayTest("RefundManager enforces atomic state transitions and partial refund accumulation", function() use ($pdo) {
+    // Direct skip success -> refunded or success -> partially_refunded is blocked
+    if (paymentStatusCanTransition('success', 'refunded') || paymentStatusCanTransition('success', 'partially_refunded')) {
+        return false;
+    }
+
+    $orderNum = 'ORD-PARTREF-' . bin2hex(random_bytes(5));
+    $pdo->prepare("INSERT INTO orders (user_id, order_number, total, net_amount, status, payment_status)
+                   VALUES (1, ?, 300.00, 300.00, 'pending', 'pending')")->execute([$orderNum]);
+    $orderId = (int)$pdo->lastInsertId();
+
+    $pm = new PaymentManager($pdo);
+    $res = $pm->createPayment($orderId, 1, 'upi', 'idemp-pr-' . bin2hex(random_bytes(5)));
+    $pid = $res['payment_id'];
+    $ptDbId = (int)$res['db_id'];
+
+    $pm->transition($pid, 'upi_awaiting', ['notes' => 'UTR']);
+    $pm->transition($pid, 'success', ['verification_source' => 'admin_manual']);
+
+    $refMgr = new RefundManager($pdo, new AuditLogger($pdo));
+
+    // Partial refund 1: ₹100 of ₹300
+    $r1 = $refMgr->requestRefund($pid, 1, 10000, 'Missing item 1');
+    $refMgr->approveRefund($r1, 1);
+    $ok1 = $refMgr->completeRefund($r1, 1, null, 'BANK-PART-1');
+    $st1 = $pm->getPayment($pid)['status'] ?? '';
+    $rem1 = $refMgr->getRemainingRefundablePaise($ptDbId, 30000);
+
+    // Partial refund 2 (final ₹200): moves partially_refunded -> refund_pending -> refunded
+    $r2 = $refMgr->requestRefund($pid, 1, 20000, 'Returned rest of order');
+    $refMgr->approveRefund($r2, 1);
+    $ok2 = $refMgr->completeRefund($r2, 1, null, 'BANK-PART-2');
+    $st2 = $pm->getPayment($pid)['status'] ?? '';
+
+    return $ok1 && $st1 === 'partially_refunded' && $rem1 === 20000 && $ok2 && $st2 === 'refunded';
+});
+
+runPayTest("SecurityManager::validateStatusToken validates bound IDs and rejects expired/forged tokens", function() {
+    $tok = SecurityManager::generateStatusToken('KSRPAY_TEST_1', 42, 300);
+    $validSame  = SecurityManager::validateStatusToken($tok, 'KSRPAY_TEST_1', 42);
+    $wrongPid   = SecurityManager::validateStatusToken($tok, 'KSRPAY_OTHER', 42);
+    $wrongOrder = SecurityManager::validateStatusToken($tok, 'KSRPAY_TEST_1', 99);
+    $expiredTok = '1000000000.' . str_repeat('a', 64);
+    $expiredOk  = SecurityManager::validateStatusToken($expiredTok, 'KSRPAY_TEST_1', 42);
+
+    return $validSame && !$wrongPid && !$wrongOrder && !$expiredOk;
 });
 
 echo "\n====================================================================\n";

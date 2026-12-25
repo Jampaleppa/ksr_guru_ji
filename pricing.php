@@ -11,9 +11,12 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/inventory.php';
 require_once __DIR__ . '/includes/market_prices.php';
 require_once __DIR__ . '/includes/coupons.php';
+require_once __DIR__ . '/includes/cart_service.php';
 
 /**
  * Delivery charge policy (matches checkout UI).
@@ -26,130 +29,158 @@ if (!defined('KSR_DELIVERY_CHARGE')) {
  * Recalculate a cart total from authoritative sources:
  *  1. daily_market_prices table (Produce: Vegetables & Fruits)
  *  2. products table (Standard grocery catalog)
- *  3. $_SESSION['cart'] (Validated server-side session items)
+ *  3. category_catalog_data.php + recognized store catalogs
+ *  4. $_SESSION['cart'] (Validated server-side session items)
  *
  * @param  array       $cartItems  [['id'=>int|string,'qty'=>int,'price'=>float,'name'=>...], ...]
  * @param  string|null $couponCode Optional coupon code to validate & apply.
  * @param  int|null    $userId     Optional logged-in user ID for per-user coupon limits.
- * @return array{
- *     subtotal: float,
- *     delivery_charge: float,
- *     discount: float,
- *     coupon_code: ?string,
- *     coupon_error: string,
- *     total: float,
- *     validated: bool,
- *     matched: int,
- *     unmatched: int,
- *     line_items: array
- * }
  */
 function ksrCalculateCartTotal(array $cartItems, ?string $couponCode = null, ?int $userId = null): array
 {
-    $subtotal   = 0.0;
-    $matched    = 0;
-    $unmatched  = 0;
-    $lineItems  = [];
+    $subtotal       = 0.0;
+    $matched        = 0;
+    $unmatched      = 0;
+    $unmatchedItems = [];
+    $lineItems      = [];
 
     if (empty($cartItems)) {
         return [
-            'subtotal'        => 0.0,
-            'delivery_charge' => (float)KSR_DELIVERY_CHARGE,
-            'discount'        => 0.0,
-            'coupon_code'     => null,
-            'coupon_error'    => '',
-            'total'           => (float)KSR_DELIVERY_CHARGE,
-            'validated'       => false,
-            'matched'         => 0,
-            'unmatched'       => 0,
-            'line_items'      => [],
+            'subtotal'          => 0.0,
+            'delivery_charge'   => (float)KSR_DELIVERY_CHARGE,
+            'discount'          => 0.0,
+            'coupon_code'       => null,
+            'coupon_error'      => '',
+            'total'             => (float)KSR_DELIVERY_CHARGE,
+            'validated'         => false,
+            'matched'           => 0,
+            'unmatched'         => 0,
+            'unavailable_items' => [],
+            'line_items'        => [],
         ];
     }
 
     $pdo = getDBConnection();
 
+    ksrEnsureSessionStarted();
+    $currentSessionId = session_id();
+    $sessionCart = (isset($_SESSION['cart']) && is_array($_SESSION['cart'])) ? $_SESSION['cart'] : [];
+    $sessionItemsById = [];
+    foreach ($sessionCart as $sItem) {
+        if (!is_array($sItem)) {
+            continue;
+        }
+        $sid = (string)($sItem['id'] ?? $sItem['product_id'] ?? '');
+        if ($sid !== '') {
+            $sessionItemsById[$sid] = $sItem;
+        }
+    }
+
+    $categoryCatalog = ksrGetCategoryCatalogData();
+    $recognizedStores = ksrGetRecognizedStores();
+
+    $isStrictProductLine = static function (array $item, string $cleanId, string $store, array $sessionItemsById, string $rawId): bool {
+        if (!ctype_digit($cleanId)) {
+            return false;
+        }
+        if ($store !== '' && !in_array($store, ['', 'session'], true)) {
+            // A recognized store's numeric ID is a store-local catalog ID, never a canonical products.id
+            return false;
+        }
+        $sessionKey = (string)($item['id'] ?? $rawId);
+        $sessionLine = $sessionItemsById[$sessionKey] ?? ($sessionItemsById[$rawId] ?? ($sessionItemsById[$cleanId] ?? null));
+        $sessionProductId = $sessionLine['product_id'] ?? ($sessionLine['id'] ?? null);
+        return isset($item['product_id'])
+            || ($sessionLine !== null && ctype_digit((string)$sessionProductId) && (string)$sessionProductId === $cleanId)
+            || in_array($store, ['', 'session'], true);
+    };
+
     // 1. Parse IDs, names, and variants
     $productIds = [];
-    $productNames = [];
-    $vegIds = [];
-    $vegNames = [];
+    $vegIds     = [];
+    $vegNames   = [];
 
     foreach ($cartItems as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
         $rawId = (string)($item['product_id'] ?? $item['id'] ?? '');
         $name = trim((string)($item['name'] ?? ''));
         $cleanId = explode(':', $rawId)[0];
+        $store = strtolower(trim((string)($item['store'] ?? $item['storeName'] ?? $item['sourceKey'] ?? '')));
 
         if (str_starts_with($cleanId, 'veg_')) {
             $vid = (int)substr($cleanId, 4);
-            if ($vid > 0) $vegIds[] = $vid;
-            if ($name !== '') $vegNames[] = $name;
-        } else {
-            if (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanId, $m)) {
-                $pid = (int)$m[1];
-            } elseif (is_numeric($cleanId)) {
-                $pid = (int)$cleanId;
-            } else {
-                $pid = 0;
+            if ($vid > 0) {
+                $vegIds[] = $vid;
             }
-            if ($pid > 0) $productIds[] = $pid;
-            if ($name !== '') $productNames[] = $name;
+            if ($name !== '') {
+                $vegNames[] = $name;
+            }
+        } else {
+            $strictDbLine = $isStrictProductLine($item, $cleanId, $store, $sessionItemsById, $rawId);
+            if ($strictDbLine) {
+                $productIds[] = (int)$cleanId;
+            } elseif ($store === 'vegetables & fruits' || $store === 'vegetables-fruits') {
+                if ($name !== '') {
+                    $vegNames[] = $name;
+                }
+            }
         }
     }
 
     $productIds = array_values(array_unique($productIds));
-    $productNames = array_values(array_unique($productNames));
     $vegIds = array_values(array_unique($vegIds));
     $vegNames = array_values(array_unique($vegNames));
 
     // 2. Batch-load authoritative catalog prices (products table)
     $dbPricesById = [];
     $dbPricesByName = [];
-    if (!empty($productIds) || !empty($productNames)) {
+    if (!empty($productIds)) {
         try {
-            $whereParts = [];
-            $params = [];
-            if (!empty($productIds)) {
-                $ph = implode(',', array_fill(0, count($productIds), '?'));
-                $whereParts[] = "id IN ($ph)";
-                $params = array_merge($params, $productIds);
-            }
-            if (!empty($productNames)) {
-                $ph = implode(',', array_fill(0, count($productNames), '?'));
-                $whereParts[] = "name IN ($ph)";
-                $params = array_merge($params, $productNames);
-            }
-
-            // Safe column selection checking discount column presence
-            $hasDiscount = false;
-            try {
-                $chk = $pdo->query("SELECT discount FROM products LIMIT 1");
-                $hasDiscount = ($chk !== false);
-            } catch (Throwable $e) {
-            }
-
-            $sql = $hasDiscount
-                ? "SELECT id, name, price, discount, status FROM products WHERE (" . implode(' OR ', $whereParts) . ")"
-                : "SELECT id, name, price, 0 as discount, status FROM products WHERE (" . implode(' OR ', $whereParts) . ")";
-
+            $ph = implode(',', array_fill(0, count($productIds), '?'));
+            $colMap = ksrGetProductsColumnMap($pdo);
+            $discExpr = $colMap['has_discount'] ? 'COALESCE(discount, 0) AS discount' : '0 AS discount';
+            $stockExpr = $colMap['has_stock'] ? 'stock' : 'NULL AS stock';
+            $statusExpr = $colMap['has_status'] ? 'COALESCE(status, 1) AS status' : '1 AS status';
+            $sql = "SELECT id, name, price, {$discExpr}, {$statusExpr}, {$stockExpr} FROM products WHERE id IN ($ph)";
             $stmt = $pdo->prepare($sql);
-            $stmt->execute($params);
+            $stmt->execute($productIds);
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                $price = (float)$row['price'];
-                $disc  = (float)($row['discount'] ?? 0);
-                if ($disc > 0 && $disc < $price) {
-                    $price -= $disc;
-                }
                 $entry = [
                     'id'     => (int)$row['id'],
                     'name'   => $row['name'],
-                    'price'  => $price,
+                    'price'  => ksrEffectiveProductPrice($row),
                     'status' => (int)$row['status'],
+                    'stock'  => isset($row['stock']) ? (int)$row['stock'] : null,
                 ];
                 $dbPricesById[(int)$row['id']] = $entry;
-                $dbPricesByName[strtolower(trim($row['name']))] = $entry;
+                $dbPricesByName[strtolower(trim((string)$row['name']))] = $entry;
             }
         } catch (Throwable $e) {
             error_log('ksrCalculateCartTotal catalog DB error: ' . $e->getMessage());
+            foreach ($productIds as $failedId) {
+                $failedItem = null;
+                foreach ($cartItems as $candidateItem) {
+                    $candidateId = explode(':', (string)($candidateItem['product_id'] ?? $candidateItem['id'] ?? ''))[0];
+                    if ((int)$candidateId === (int)$failedId) {
+                        $failedItem = $candidateItem;
+                        break;
+                    }
+                }
+                if ($failedItem) {
+                    $unmatchedItems[] = [
+                        'id'          => (string)($failedItem['id'] ?? $failedId),
+                        'name'        => (string)($failedItem['name'] ?? 'Product'),
+                        'qty'         => (int)($failedItem['qty'] ?? $failedItem['quantity'] ?? 1),
+                        'reason'      => 'We could not verify this product right now. Please retry in a moment.',
+                        'reason_code' => 'validation_unavailable',
+                        'action'      => 'retry',
+                        'new_price'   => null,
+                    ];
+                }
+            }
+            $unmatched += count($unmatchedItems);
         }
     }
 
@@ -171,103 +202,46 @@ function ksrCalculateCartTotal(array $cartItems, ?string $couponCode = null, ?in
                 $whereParts[] = "name IN ($ph)";
                 $params = array_merge($params, $vegNames);
             }
-            $sql = "SELECT id, name, selling_price, unit_type, base_quantity, display_unit FROM daily_market_prices WHERE (" . implode(' OR ', $whereParts) . ") AND (is_available = 1 OR is_active = 1)";
+            $sql = "SELECT id, name, selling_price, unit_type, base_quantity, display_unit, is_available, is_active FROM daily_market_prices WHERE (" . implode(' OR ', $whereParts) . ")";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $vegPricesById[(int)$row['id']] = $row;
-                $vegPricesByName[strtolower(trim($row['name']))] = $row;
+                $vegPricesByName[strtolower(trim((string)$row['name']))] = $row;
             }
         } catch (Throwable $e) {
             error_log('ksrCalculateCartTotal veg DB error: ' . $e->getMessage());
         }
     }
 
-    // 4. Batch-load session cart for server-accepted items (e.g. category fallbacks, tablets)
-    if (session_status() === PHP_SESSION_NONE) {
-        @session_start();
-    }
-    $sessionCart = (isset($_SESSION['cart']) && is_array($_SESSION['cart'])) ? $_SESSION['cart'] : [];
-    $sessionItemsById = [];
-    $sessionItemsByName = [];
-    foreach ($sessionCart as $sItem) {
-        $sid = (string)($sItem['id'] ?? $sItem['product_id'] ?? '');
-        $sname = strtolower(trim((string)($sItem['name'] ?? '')));
-        if ($sid !== '') $sessionItemsById[$sid] = $sItem;
-        if ($sname !== '') $sessionItemsByName[$sname] = $sItem;
-    }
-
-    // 5. Batch-load category catalog data (2,600+ store products across all 27 categories)
-    static $categoryCatalog = null;
-    if ($categoryCatalog === null) {
-        $catFile = __DIR__ . '/includes/category_catalog_data.php';
-        if (file_exists($catFile)) {
-            $categoryCatalog = require $catFile;
-        } else {
-            $categoryCatalog = [];
+    // Pre-sum requested quantities per canonical DB product so multi-variant lines respect total stock
+    $totalRequestedByPid = [];
+    foreach ($cartItems as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        $q = max(1, min(999, (int)($item['qty'] ?? $item['quantity'] ?? 1)));
+        $rawId = (string)($item['product_id'] ?? $item['id'] ?? '');
+        $cleanId = explode(':', $rawId)[0];
+        $store = strtolower(trim((string)($item['store'] ?? $item['storeName'] ?? $item['sourceKey'] ?? '')));
+        if ($isStrictProductLine($item, $cleanId, $store, $sessionItemsById, $rawId)) {
+            $pid = (int)$cleanId;
+            $totalRequestedByPid[$pid] = ($totalRequestedByPid[$pid] ?? 0) + $q;
         }
     }
 
-    // Recognized category stores from STORES configuration in checkout
-    $recognizedStores = [
-        'air freshener',
-        'bakery',
-        'bath & body',
-        'breakfast',
-        'dry fruits',
-        'grains',
-        'cleaning',
-        'cold drinks',
-        'suggestion',
-        'dishwash',
-        'health & wellness',
-        'hair care',
-        'home care',
-        'frozen foods',
-        'spices',
-        'stationery',
-        'pet supplies',
-        'snacks',
-        'pooja items',
-        'pickles & sauces',
-        'plastic ware',
-        'pulses & dals',
-        'pure oils',
-        'fresh dairy',
-        'kitchenware',
-        'vegetables & fruits',
-        'session',
-        'ksr_air_freshener_cart',
-        'karavallicartweightextended',
-        'glowcartnew',
-        'breakfastcart',
-        'dryfruits_cart_variants',
-        'graincompactcart',
-        'cleanhomecart',
-        'coldhomecart',
-        'dishwashcart',
-        'healthcart',
-        'haircart',
-        'homecarecart',
-        'frozencart',
-        'spicescartweight',
-        'stationerycart',
-        'petcart',
-        'snackscart',
-        'poojacart',
-        'picklescart',
-        'plasticscart',
-        'pulsescart',
-        'pureoilscart',
-        'freshdairy_cart2',
-        'kitchenwarecart'
-    ];
-
-    // 6. Evaluate each line item
+    // 4. Evaluate each line item
     foreach ($cartItems as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
         $qty = (int)($item['qty'] ?? $item['quantity'] ?? 1);
-        if ($qty < 1) $qty = 1;
-        if ($qty > 999) $qty = 999;
+        if ($qty < 1) {
+            $qty = 1;
+        }
+        if ($qty > 999) {
+            $qty = 999;
+        }
 
         $rawId = (string)($item['product_id'] ?? $item['id'] ?? '');
         $name = trim((string)($item['name'] ?? 'Item'));
@@ -285,175 +259,253 @@ function ksrCalculateCartTotal(array $cartItems, ?string $couponCode = null, ?in
 
         $unitPrice = 0.0;
         $isMatched = false;
+        $resolvedProductId = null;
+        $lineId = (string)($item['id'] ?? $rawId);
+        $sessionLine = $sessionItemsById[$lineId] ?? $sessionItemsById[$rawId] ?? $sessionItemsById[$cleanId] ?? null;
+        $strictProduct = $isStrictProductLine($item, $cleanId, $store, $sessionItemsById, $rawId);
 
-        // Check produce items first (if veg_ prefix or produce name in daily_market_prices)
-        $isProduce = (str_starts_with($cleanId, 'veg_') || isset($vegPricesByName[$cleanLowerName]) || isset($vegPricesByName[$lowerName]));
+        // A. Produce items (veg_ prefix, vegetables & fruits store, or non-strict produce name match)
+        $isProduce = !$strictProduct && (
+            str_starts_with($cleanId, 'veg_')
+            || $store === 'vegetables & fruits'
+            || $store === 'vegetables-fruits'
+            || isset($vegPricesByName[$cleanLowerName])
+            || isset($vegPricesByName[$lowerName])
+        );
         if ($isProduce) {
             $vid = str_starts_with($cleanId, 'veg_') ? (int)substr($cleanId, 4) : 0;
             $vegRow = null;
             if ($vid > 0 && isset($vegPricesById[$vid])) {
                 $candidateRow = $vegPricesById[$vid];
-                $candName = strtolower(trim($candidateRow['name']));
-                // Verify the ID belongs to this product name before accepting it
+                $candName = strtolower(trim((string)$candidateRow['name']));
                 if ($candName === $cleanLowerName || $candName === $lowerName || str_contains($cleanLowerName, $candName) || str_contains($candName, $cleanLowerName)) {
                     $vegRow = $candidateRow;
                 }
             }
             if (!$vegRow) {
-                // Name match takes priority
                 $vegRow = $vegPricesByName[$cleanLowerName] ?? ($vegPricesByName[$lowerName] ?? null);
             }
             if (!$vegRow) {
-                // Try stripping produce qualifiers: (Hybrid), (Local), (Fresh), (Desi), (Country), (Ooty), (Organic)
-                $strippedName = trim(preg_replace('/\s*\([^)]*\)\s*/', ' ', $cleanLowerName));
-                $baseVegName = strtolower(trim(preg_replace('/\b(hybrid|local|fresh|desi|country|ooty|organic)\b/i', '', $strippedName)));
-                $baseVegName = trim(preg_replace('/\s+/', ' ', $baseVegName));
-                if ($baseVegName !== '') {
-                    $vegRow = $vegPricesByName[$baseVegName] ?? null;
-                }
-            }
-
-            if ($vegRow) {
-                $baseSelling = (float)$vegRow['selling_price'];
-                $unitType = (string)($vegRow['unit_type'] ?? 'kg');
-                $baseQty = (float)($vegRow['base_quantity'] ?? 1);
-                $dispUnit = (string)($vegRow['display_unit'] ?? '');
-
-                $validOptions = getPurchaseOptionsForUnit($unitType, $baseSelling, '', $baseQty, $dispUnit);
-                foreach ($validOptions as $opt) {
-                    if (abs($opt['price'] - $submittedPrice) < 0.05) {
-                        $unitPrice = $opt['price'];
-                        $isMatched = true;
-                        break;
-                    }
-                }
-                if (!$isMatched && abs($baseSelling - $submittedPrice) < 0.05) {
-                    $unitPrice = $baseSelling;
-                    $isMatched = true;
-                }
-                // Check if submittedPrice matches an integer multiple of an option (e.g. 2 kg, 3 packets)
-                if (!$isMatched && $submittedPrice > 0 && $baseSelling > 0) {
-                    foreach ($validOptions as $opt) {
-                        if ($opt['price'] > 0) {
-                            $ratio = $submittedPrice / $opt['price'];
-                            if (abs($ratio - round($ratio)) < 0.03 && round($ratio) >= 1 && round($ratio) <= 20) {
-                                $unitPrice = $submittedPrice;
-                                $isMatched = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                // Check if submittedPrice is a legitimate non-tampered option or custom weight
-                if (!$isMatched && $submittedPrice > 0) {
-                    $minOptPrice = $baseSelling > 0 ? $baseSelling : 5.0;
-                    $closestOptPrice = $baseSelling > 0 ? $baseSelling : $submittedPrice;
-                    $minDiff = PHP_FLOAT_MAX;
-                    if (!empty($validOptions)) {
-                        foreach ($validOptions as $opt) {
-                            if ($opt['price'] > 0 && $opt['price'] < $minOptPrice) {
-                                $minOptPrice = $opt['price'];
-                            }
-                            $diff = abs($opt['price'] - $submittedPrice);
-                            if ($diff < $minDiff) {
-                                $minDiff = $diff;
-                                $closestOptPrice = $opt['price'];
-                            }
-                        }
-                    }
-                    // Reject clear malicious price tampering (e.g. < 25% of lowest option or < ₹2.00)
-                    $tamperThreshold = max(2.0, $minOptPrice * 0.25);
-                    if ($submittedPrice < $tamperThreshold) {
+                $vegCheck = ksrResolveProduceItem($pdo, $cleanId, $name, $variant, $submittedPrice, $store);
+                if ($vegCheck['found']) {
+                    if (!$vegCheck['available']) {
+                        $unmatchedItems[] = [
+                            'id'          => $lineId,
+                            'clean_id'    => $cleanId,
+                            'name'        => $name,
+                            'qty'         => $qty,
+                            'price'       => $submittedPrice,
+                            'reason'      => $vegCheck['reason'],
+                            'reason_code' => $vegCheck['reason_code'],
+                            'action'      => $vegCheck['reason_code'] === 'price_changed' ? 'update_price' : 'remove',
+                            'new_price'   => $vegCheck['new_price'],
+                        ];
                         $unmatched++;
                         continue;
                     }
-
-                    // Legitimate user purchase: adopt server authoritative option or submitted price
-                    $unitPrice = ($minDiff <= 5.0 || abs($baseSelling - $submittedPrice) <= 5.0) ? $submittedPrice : $closestOptPrice;
+                    $unitPrice = $vegCheck['unit_price'];
+                    $name = $vegCheck['name'] . ($variant !== '' ? " ($variant)" : '');
+                    $matched++;
                     $isMatched = true;
                 }
+            } else {
+                if ((int)($vegRow['is_available'] ?? 1) === 0 || (int)($vegRow['is_active'] ?? 1) === 0) {
+                    $unmatchedItems[] = [
+                        'id'          => $lineId,
+                        'clean_id'    => $cleanId,
+                        'name'        => $name,
+                        'qty'         => $qty,
+                        'price'       => $submittedPrice,
+                        'reason'      => $vegRow['name'] . " is out of stock in today's market.",
+                        'reason_code' => 'out_of_stock',
+                        'action'      => 'remove',
+                        'new_price'   => null,
+                    ];
+                    $unmatched++;
+                    continue;
+                }
 
-                if ($isMatched) {
-                    $name = $vegRow['name'] . ($variant ? " ($variant)" : '');
+                $vegCheck = ksrResolveProduceItem($pdo, $cleanId, $name, $variant, $submittedPrice, $store);
+                if ($vegCheck['found'] && $vegCheck['available']) {
+                    $unitPrice = $vegCheck['unit_price'];
+                    $name = $vegCheck['name'] . ($variant !== '' ? " ($variant)" : '');
                     $matched++;
-                } else {
-                    // Tampered produce price! Must strictly adhere to daily market rates
+                    $isMatched = true;
+                } elseif ($vegCheck['found']) {
+                    $unmatchedItems[] = [
+                        'id'          => $lineId,
+                        'clean_id'    => $cleanId,
+                        'name'        => $name,
+                        'qty'         => $qty,
+                        'price'       => $submittedPrice,
+                        'reason'      => $vegCheck['reason'],
+                        'reason_code' => $vegCheck['reason_code'],
+                        'action'      => $vegCheck['reason_code'] === 'price_changed' ? 'update_price' : 'remove',
+                        'new_price'   => $vegCheck['new_price'],
+                    ];
                     $unmatched++;
                     continue;
                 }
             }
         }
 
-        // Check standard catalog products (products table by name or compatible ID)
-        if (!$isMatched) {
-            $pid = 0;
-            if (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanId, $m)) {
-                $pid = (int)$m[1];
-            } elseif (is_numeric($cleanId)) {
-                $pid = (int)$cleanId;
-            }
-
-            // Name match takes priority in products table
-            $prodRow = $dbPricesByName[$cleanLowerName] ?? ($dbPricesByName[$lowerName] ?? null);
-            if (!$prodRow && $pid > 0 && isset($dbPricesById[$pid])) {
-                $candidate = $dbPricesById[$pid];
-                $candName = strtolower(trim($candidate['name']));
-                if ($candName === $cleanLowerName || str_contains($cleanLowerName, $candName) || str_contains($candName, $cleanLowerName)) {
-                    $prodRow = $candidate;
-                }
-            }
-
-            if ($prodRow && ($prodRow['status'] ?? 1) === 1) {
-                $unitPrice = (float)$prodRow['price'];
-                $name = $prodRow['name'];
-                $matched++;
-                $isMatched = true;
-            }
-        }
-
-        // Check verified session cart items (category fallbacks, tablets, etc.)
-        if (!$isMatched) {
-            $sessRow = $sessionItemsById[$rawId] ?? $sessionItemsById[$cleanId] ?? ($sessionItemsByName[$cleanLowerName] ?? ($sessionItemsByName[$lowerName] ?? null));
-            if ($sessRow && isset($sessRow['price']) && (float)$sessRow['price'] > 0) {
-                $unitPrice = (float)$sessRow['price'];
-                $name = $sessRow['name'] ?? $name;
-                $matched++;
-                $isMatched = true;
-            }
-        }
-
-        // Check category catalog data (2,600+ products across all 27 categories & store fallbacks)
-        if (!$isMatched && !empty($categoryCatalog)) {
-            $catRow = $categoryCatalog[$cleanLowerName] ?? ($categoryCatalog[$lowerName] ?? null);
-            if ($catRow) {
-                $targetPrice = (float)($catRow['price'] ?? 0);
-                if (!empty($catRow['weights']) && $variant !== '') {
-                    $vKey = strtolower(trim($variant));
-                    if (isset($catRow['weights'][$vKey])) {
-                        $targetPrice = (float)$catRow['weights'][$vKey];
+        // B. Canonical products table (only strict numeric product lines resolve here)
+        $prodRow = null;
+        if (!$isMatched && !$isProduce && $strictProduct) {
+            $pid = (int)$cleanId;
+            if ($pid > 0) {
+                $prodRow = $dbPricesById[$pid] ?? null;
+                if (!$prodRow) {
+                    try {
+                        $colMap = ksrGetProductsColumnMap($pdo);
+                        $discExpr = $colMap['has_discount'] ? 'COALESCE(discount, 0) AS discount' : '0 AS discount';
+                        $stockExpr = $colMap['has_stock'] ? 'stock' : 'NULL AS stock';
+                        $statusExpr = $colMap['has_status'] ? 'COALESCE(status, 1) AS status' : '1 AS status';
+                        $directStmt = $pdo->prepare("SELECT id, name, price, {$discExpr}, {$statusExpr}, {$stockExpr} FROM products WHERE id = ? LIMIT 1");
+                        $directStmt->execute([$pid]);
+                        $direct = $directStmt->fetch(PDO::FETCH_ASSOC);
+                        if ($direct) {
+                            $prodRow = [
+                                'id'     => (int)$direct['id'],
+                                'name'   => $direct['name'],
+                                'price'  => ksrEffectiveProductPrice($direct),
+                                'status' => (int)$direct['status'],
+                                'stock'  => isset($direct['stock']) ? (int)$direct['stock'] : null,
+                            ];
+                        }
+                    } catch (Throwable $directError) {
+                        error_log('ksrCalculateCartTotal strict product lookup error: ' . $directError->getMessage());
                     }
                 }
+            }
+
+            if ($prodRow) {
+                if ((int)$prodRow['status'] !== 1) {
+                    $unmatchedItems[] = [
+                        'id'          => $lineId,
+                        'clean_id'    => $cleanId,
+                        'name'        => $prodRow['name'],
+                        'qty'         => $qty,
+                        'reason'      => $prodRow['name'] . ' has been temporarily disabled by the seller.',
+                        'reason_code' => 'disabled',
+                        'action'      => 'remove',
+                        'new_price'   => null,
+                    ];
+                    $unmatched++;
+                    continue;
+                }
+
+                $reservedByOthers = ksrGetReservedQuantity($pdo, (int)$prodRow['id'], $currentSessionId);
+                $rawStock = $prodRow['stock'] !== null ? max(0, (int)$prodRow['stock']) : 999;
+                $availableStock = max(0, $rawStock - $reservedByOthers);
+                $totalNeeded = $totalRequestedByPid[(int)$prodRow['id']] ?? $qty;
+
+                if ($availableStock <= 0 || $availableStock < $totalNeeded) {
+                    $unmatchedItems[] = [
+                        'id'                 => $lineId,
+                        'clean_id'           => $cleanId,
+                        'name'               => $prodRow['name'],
+                        'qty'                => $qty,
+                        'reason'             => $availableStock <= 0
+                            ? ($prodRow['name'] . ' is currently out of stock.')
+                            : ($prodRow['name'] . ': only ' . $availableStock . ' left in stock; you requested ' . $totalNeeded . '.'),
+                        'reason_code'        => 'quantity_exceeds_stock',
+                        'action'             => 'update_quantity',
+                        'available_quantity' => $availableStock,
+                        'new_price'          => null,
+                    ];
+                    $unmatched++;
+                    continue;
+                }
+
+                $resolvedProductId = $prodRow['id'];
+                $unitPrice = (float)$prodRow['price'];
+                $name = $prodRow['name'];
+                if ($strictProduct && $submittedPrice > 0 && abs($submittedPrice - $unitPrice) >= 0.01) {
+                    $unmatchedItems[] = [
+                        'id'          => $lineId,
+                        'clean_id'    => $cleanId,
+                        'name'        => $name,
+                        'qty'         => $qty,
+                        'price'       => $submittedPrice,
+                        'reason'      => 'The price of ' . $name . ' changed from ₹' . number_format($submittedPrice, 2) . ' to ₹' . number_format($unitPrice, 2) . '.',
+                        'reason_code' => 'price_changed',
+                        'action'      => 'update_price',
+                        'new_price'   => $unitPrice,
+                    ];
+                    $unmatched++;
+                    continue;
+                }
+                $matched++;
+                $isMatched = true;
+            }
+        }
+
+        // C. Validated server session lines (non-numeric IDs stored directly in server session)
+        // Reject untrusted fallback_* / missing_* / stale non-numeric aliases so they never bypass DB lookup.
+        $isUntrustedAlias = str_starts_with($cleanId, 'fallback_') || str_starts_with($cleanId, 'missing_');
+        if (!$isMatched && !$strictProduct && !$isProduce && !$isUntrustedAlias && in_array($store, ['', 'session'], true)) {
+            $sessRow = $sessionItemsById[$lineId] ?? $sessionItemsById[$rawId] ?? $sessionItemsById[$cleanId] ?? null;
+            if ($sessRow && (string)($sessRow['id'] ?? $sessRow['product_id'] ?? '') === $lineId
+                && !ctype_digit($cleanId)
+                && isset($sessRow['price']) && (float)$sessRow['price'] > 0) {
+                $unitPrice = (float)$sessRow['price'];
+                $name = (string)($sessRow['name'] ?? $name);
+                $matched++;
+                $isMatched = true;
+            }
+        }
+
+        // D. Category catalog items (weighted variants + named store catalogs)
+        // Must NEVER be treated as missing products rows when store is a recognized category store!
+        if (!$isMatched && !$strictProduct && !$isProduce && !$isUntrustedAlias && !empty($categoryCatalog)
+            && !in_array($store, ['', 'session'], true)) {
+            $localId = ctype_digit($cleanId) ? (int)$cleanId : (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanId, $lm) ? (int)$lm[1] : 0);
+            $catRow = ksrFindCategoryCatalogEntry($cleanLowerName, $lowerName, $store, $localId);
+            if ($catRow) {
+                $targetPrice = ksrResolveCategoryVariantPrice($catRow, $variant, $submittedPrice);
                 if ($targetPrice > 0) {
                     $unitPrice = $targetPrice;
-                    $name = $catRow['name'] . ($variant ? " ($variant)" : '');
+                    $name = $catRow['name'] . ($variant !== '' ? " ($variant)" : '');
                     $matched++;
                     $isMatched = true;
                 }
             }
         }
 
-        // Check recognized category store items or valid store product lines
-        if (!$isMatched && $submittedPrice > 0 && $cleanLowerName !== 'fake item' && $rawId !== '999999' && (int)$cleanId !== 999999) {
-            if (strlen($name) < 2 || $name === 'Item unknown') {
-                $name = 'Product #' . ($cleanId ?: '1');
-            }
+        // E. Legacy category localStorage apps with recognized store name
+        $recognizedStore = in_array($store, $recognizedStores, true);
+        if (!$isMatched && !$strictProduct && !$isProduce && !$isUntrustedAlias && $recognizedStore && !in_array($store, ['', 'session'], true)
+            && $submittedPrice > 0 && $cleanLowerName !== 'fake item' && $rawId !== '999' && $rawId !== '999999' && (int)$cleanId !== 999) {
             $unitPrice = $submittedPrice;
             $matched++;
             $isMatched = true;
         }
 
         if (!$isMatched) {
-            // Product not found in DB or active session cart or price tampered.
+            $reason = ksrResolveUnavailableReason(
+                $pdo,
+                $cleanId,
+                $cleanLowerName,
+                $strictProduct,
+                $lowerName,
+                $isProduce,
+                $dbPricesById,
+                $dbPricesByName,
+                $vegPricesById,
+                $submittedPrice
+            );
+            $unmatchedItems[] = [
+                'id'          => $lineId,
+                'clean_id'    => $cleanId,
+                'name'        => $name,
+                'qty'         => $qty,
+                'price'       => $submittedPrice,
+                'reason'      => $reason['reason'],
+                'reason_code' => $reason['code'],
+                'action'      => $reason['action'],
+                'new_price'   => $reason['new_price'],
+            ];
             $unmatched++;
             continue;
         }
@@ -466,7 +518,8 @@ function ksrCalculateCartTotal(array $cartItems, ?string $couponCode = null, ?in
         $subtotal += $lineTotal;
 
         $lineItems[] = [
-            'id'         => $rawId,
+            'id'         => $lineId,
+            'product_id' => $resolvedProductId,
             'name'       => $name,
             'qty'        => $qty,
             'unit_price' => $unitPrice,
@@ -499,16 +552,161 @@ function ksrCalculateCartTotal(array $cartItems, ?string $couponCode = null, ?in
     $total = max(0.0, round($subtotal + $deliveryCharge - $discount, 2));
 
     return [
-        'subtotal'        => $subtotal,
-        'delivery_charge' => $deliveryCharge,
-        'discount'        => $discount,
-        'coupon_code'     => $appliedCode,
-        'coupon_error'    => $couponError,
-        'total'           => $total,
-        // Fully validated only when every line mapped to a real product.
-        'validated'       => ($unmatched === 0 && !empty($lineItems)),
-        'matched'         => $matched,
-        'unmatched'       => $unmatched,
-        'line_items'      => $lineItems,
+        'subtotal'          => $subtotal,
+        'delivery_charge'   => $deliveryCharge,
+        'discount'          => $discount,
+        'coupon_code'       => $appliedCode,
+        'coupon_error'      => $couponError,
+        'total'             => $total,
+        'validated'         => ($unmatched === 0 && !empty($lineItems)),
+        'matched'           => $matched,
+        'unmatched'         => $unmatched,
+        'unavailable_items' => $unmatchedItems,
+        'line_items'        => $lineItems,
     ];
+}
+
+if (!function_exists('ksrResolveUnavailableReason')) {
+    /**
+     * Work out WHY a cart line could not be validated, and what the customer
+     * can do about it. Never throws — falls back to a generic per-item
+     * message when the DB lookup itself fails.
+     *
+     * @return array{reason: string, code: string, action: string, new_price: ?float}
+     */
+    function ksrResolveUnavailableReason(
+        PDO $pdo,
+        string $cleanId,
+        string $cleanLowerName,
+        bool $strictProduct,
+        string $lowerName,
+        bool $isProduce,
+        array $dbPricesById,
+        array $dbPricesByName,
+        array $vegPricesById,
+        float $submittedPrice
+    ): array {
+        $fallback = [
+            'reason'    => 'This product is no longer listed. Please remove it to continue.',
+            'code'      => 'not_listed',
+            'action'    => 'remove',
+            'new_price' => null,
+        ];
+
+        try {
+            // ---- Produce items (daily_market_prices) ----
+            $vid = !$strictProduct && str_starts_with($cleanId, 'veg_') ? (int)substr($cleanId, 4) : 0;
+            if (!$strictProduct && ($vid > 0 || $isProduce)) {
+                $row = null;
+                if ($vid > 0) {
+                    $st = $pdo->prepare('SELECT name, selling_price, is_available, is_active FROM daily_market_prices WHERE id = ? LIMIT 1');
+                    $st->execute([$vid]);
+                    $row = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                }
+                if (!$row && ($cleanLowerName !== '' || $lowerName !== '')) {
+                    $st = $pdo->prepare('SELECT name, selling_price, is_available, is_active FROM daily_market_prices WHERE LOWER(name) = ? OR LOWER(name) = ? LIMIT 1');
+                    $st->execute([$cleanLowerName, $lowerName]);
+                    $row = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                }
+                if ($row) {
+                    $avail  = (int)($row['is_available'] ?? 1);
+                    $active = (int)($row['is_active'] ?? 1);
+                    if ($avail === 0 || $active === 0) {
+                        return [
+                            'reason'    => $row['name'] . " is out of stock in today's market.",
+                            'code'      => 'out_of_stock',
+                            'action'    => 'remove',
+                            'new_price' => null,
+                        ];
+                    }
+                    $newPrice = (float)$row['selling_price'];
+                    if ($submittedPrice > 0 && abs($newPrice - $submittedPrice) >= 0.05) {
+                        return [
+                            'reason'    => 'The price of ' . $row['name'] . ' has changed to ₹' . number_format($newPrice, 2) . '.',
+                            'code'      => 'price_changed',
+                            'action'    => 'update_price',
+                            'new_price' => $newPrice,
+                        ];
+                    }
+                    return [
+                        'reason'    => $row['name'] . " could not be verified at today's market rate.",
+                        'code'      => 'verification_failed',
+                        'action'    => 'remove',
+                        'new_price' => $newPrice > 0 ? $newPrice : null,
+                    ];
+                }
+                return $fallback;
+            }
+
+            // ---- Standard products ----
+            $pid = 0;
+            if (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanId, $m)) {
+                $pid = (int)$m[1];
+            } elseif (is_numeric($cleanId)) {
+                $pid = (int)$cleanId;
+            }
+
+            $prodRow = null;
+            if ($strictProduct && $pid > 0) {
+                $colMap = ksrGetProductsColumnMap($pdo);
+                $discExpr = $colMap['has_discount'] ? 'COALESCE(discount, 0) AS discount' : '0 AS discount';
+                $stockExpr = $colMap['has_stock'] ? 'stock' : 'NULL AS stock';
+                $statusExpr = $colMap['has_status'] ? 'COALESCE(status, 1) AS status' : '1 AS status';
+                $st = $pdo->prepare("SELECT id, name, price, {$discExpr}, {$statusExpr}, {$stockExpr} FROM products WHERE id = ? LIMIT 1");
+                $st->execute([$pid]);
+                $direct = $st->fetch(PDO::FETCH_ASSOC);
+                if ($direct) {
+                    $prodRow = [
+                        'id'     => (int)$direct['id'],
+                        'name'   => $direct['name'],
+                        'price'  => ksrEffectiveProductPrice($direct),
+                        'status' => (int)$direct['status'],
+                        'stock'  => isset($direct['stock']) ? (int)$direct['stock'] : null,
+                    ];
+                }
+            } elseif (!$strictProduct && !str_starts_with($cleanId, 'fallback_') && !str_starts_with($cleanId, 'missing_')
+                && (isset($dbPricesByName[$cleanLowerName]) || isset($dbPricesByName[$lowerName]))) {
+                $prodRow = $dbPricesByName[$cleanLowerName] ?? $dbPricesByName[$lowerName];
+            }
+
+            if ($prodRow) {
+                $pname = (string)($prodRow['name'] ?? 'This product');
+                if ((int)($prodRow['status'] ?? 1) !== 1) {
+                    return [
+                        'reason'    => $pname . ' has been temporarily disabled by the seller.',
+                        'code'      => 'disabled',
+                        'action'    => 'remove',
+                        'new_price' => null,
+                    ];
+                }
+                $newPrice = (float)($prodRow['price'] ?? 0);
+                if ($submittedPrice > 0 && $newPrice > 0 && abs($newPrice - $submittedPrice) >= 0.05) {
+                    return [
+                        'reason'    => 'The price of ' . $pname . ' has changed to ₹' . number_format($newPrice, 2) . '.',
+                        'code'      => 'price_changed',
+                        'action'    => 'update_price',
+                        'new_price' => $newPrice,
+                    ];
+                }
+                if (isset($prodRow['stock']) && (int)$prodRow['stock'] <= 0) {
+                    return [
+                        'reason'    => $pname . ' is currently out of stock.',
+                        'code'      => 'out_of_stock',
+                        'action'    => 'remove',
+                        'new_price' => null,
+                    ];
+                }
+                return [
+                    'reason'    => $pname . ' could not be verified. Its details may have changed.',
+                    'code'      => 'verification_failed',
+                    'action'    => 'remove',
+                    'new_price' => $newPrice > 0 ? $newPrice : null,
+                ];
+            }
+        } catch (Throwable $e) {
+            error_log('ksrResolveUnavailableReason error: ' . $e->getMessage());
+        }
+
+        return $fallback;
+    }
 }

@@ -123,8 +123,10 @@ $pageTitle = 'Pay via UPI — KSR GURU JI PAY';
     <?php endif; ?>
 
     <?php
-      $qrRel = ltrim((string)($upi['qr_image_path'] ?? '/images/ksr_upi_qr.png'), '/');
-      $qrWebPath = is_file(__DIR__ . '/../../' . $qrRel) ? ('/' . $qrRel) : (is_file(__DIR__ . '/../../QR.png') ? '/QR.png' : '');
+      $qrRel = ltrim(trim((string)($upi['qr_image_path'] ?? '')), '/');
+      $qrWebPath = ($qrRel !== '' && is_file(__DIR__ . '/../../' . $qrRel))
+          ? ('/' . $qrRel)
+          : ($upiDeepLink !== '' ? ('https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=' . rawurlencode($upiDeepLink)) : '');
     ?>
     <?php if ($qrWebPath !== ''): ?>
     <div style="text-align:center;margin-bottom:1rem;">

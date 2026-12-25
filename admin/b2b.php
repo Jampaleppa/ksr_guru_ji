@@ -6,75 +6,121 @@ $currentPage = 'b2b';
 require_once __DIR__ . '/inc/auth_check.php';
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/inc/functions.php';
+require_once dirname(__DIR__) . '/includes/b2b_marketplace.php';
 
-$pdo      = getDBConnection();
-$isMysql  = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite';
-$autoInc  = $isMysql ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
-$ts       = $isMysql ? 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP' : "TEXT NOT NULL DEFAULT (datetime('now'))";
-$boolCol  = $isMysql ? 'TINYINT(1)' : 'INTEGER';
+$pdo = getDBConnection();
+ksrB2bEnsureSchema($pdo);
 
-// Ensure B2B schema exists if admin visits before a customer registers
-$pdo->exec("CREATE TABLE IF NOT EXISTS b2b_customers (
-    id $autoInc, user_id INT NOT NULL, business_name VARCHAR(150) NOT NULL, gst_number VARCHAR(20) NULL,
-    contact_name VARCHAR(100) NOT NULL, phone VARCHAR(15) NOT NULL, email VARCHAR(150) NULL,
-    address TEXT NOT NULL, city VARCHAR(80) NOT NULL, state VARCHAR(80) NOT NULL DEFAULT 'Karnataka',
-    pincode VARCHAR(10) NOT NULL, approved $boolCol NOT NULL DEFAULT 0, created_at $ts
-)");
-$pdo->exec("CREATE TABLE IF NOT EXISTS b2b_orders (
-    id $autoInc, b2b_customer_id INT NOT NULL, user_id INT NOT NULL, order_number VARCHAR(30) NOT NULL UNIQUE,
-    status VARCHAR(30) NOT NULL DEFAULT 'pending', subtotal DECIMAL(12,2) NOT NULL DEFAULT 0,
-    delivery_charge DECIMAL(10,2) NOT NULL DEFAULT 0, total DECIMAL(12,2) NOT NULL DEFAULT 0,
-    notes TEXT NULL, created_at $ts
-)");
-$pdo->exec("CREATE TABLE IF NOT EXISTS b2b_price_tiers (
-    id $autoInc, product_id INT NOT NULL, min_qty INT NOT NULL DEFAULT 1, price DECIMAL(10,2) NOT NULL, created_at $ts
-)");
+$csrfToken = admin_auth()->csrfToken();
 
-if (empty($_SESSION['admin_csrf_token'])) {
-    $_SESSION['admin_csrf_token'] = bin2hex(random_bytes(16));
-}
-$csrfToken = $_SESSION['admin_csrf_token'];
+$message = (string)($_GET['msg'] ?? '');
+$error   = (string)($_GET['err'] ?? '');
 
-$message = $_GET['msg'] ?? '';
-$error   = $_GET['err'] ?? '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!hash_equals($_SESSION['admin_csrf_token'] ?? '', (string)($_POST['csrf_token'] ?? ''))) {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    require_admin_permission('customers.edit');
+    if (!admin_auth()->verifyCsrf(is_scalar($_POST['csrf_token'] ?? null) ? (string)$_POST['csrf_token'] : null)) {
         http_response_code(419);
         exit('Session expired. Please reload.');
     }
-    $action = $_POST['action'] ?? '';
+
+    $action = trim((string)($_POST['action'] ?? ''));
     if ($action === 'toggle_approve') {
-        $cid      = (int)($_POST['customer_id'] ?? 0);
-        $approved = (int)($_POST['approved'] ?? 0) === 1 ? 1 : 0;
-        $pdo->prepare("UPDATE b2b_customers SET approved = ? WHERE id = ?")->execute([$approved, $cid]);
-        $message = $approved ? 'B2B buyer approved.' : 'B2B buyer approval revoked.';
+        $cid         = (int)($_POST['customer_id'] ?? 0);
+        $newApproved = (int)($_POST['approved'] ?? 0) === 1;
+        $reason      = trim((string)($_POST['reason'] ?? ''));
+        $res = ksrB2bAdminReviewShop(
+            $pdo,
+            $cid,
+            $newApproved ? 'approved' : 'rejected',
+            $newApproved ? '' : ($reason !== '' ? $reason : 'Revoked by admin')
+        );
+        if (!empty($res['ok'])) {
+            $message = $newApproved ? 'B2B buyer approved.' : 'B2B buyer approval revoked.';
+            admin_audit(
+                $newApproved ? 'b2b_shop_approved' : 'b2b_shop_revoked',
+                'b2b',
+                'b2b_customers',
+                $cid,
+                [
+                    'approved'         => $newApproved ? 1 : 0,
+                    'kyc_status'       => (string)($res['shop']['kyc_status'] ?? ($newApproved ? 'approved' : 'rejected')),
+                    'rejection_reason' => (string)($res['shop']['rejection_reason'] ?? ($newApproved ? '' : 'Revoked by admin')),
+                    'business_name'    => (string)($res['shop']['business_name'] ?? ''),
+                ]
+            );
+        } else {
+            $error = (string)($res['error'] ?? 'Could not update B2B buyer status.');
+        }
+    } elseif ($action === 'review_shop') {
+        $cid      = (int)($_POST['customer_id'] ?? $_POST['id'] ?? 0);
+        $decision = strtolower(trim((string)($_POST['decision'] ?? '')));
+        $reason   = trim((string)($_POST['reason'] ?? ''));
+        if (in_array($decision, ['reject', 'rejected', 'revoke', 'revoked'], true) && $reason === '') {
+            $reason = 'Revoked by admin';
+        }
+        $res = ksrB2bAdminReviewShop($pdo, $cid, $decision, $reason);
+        if (!empty($res['ok'])) {
+            $message = (string)($res['message'] ?? 'Shop review updated.');
+            admin_audit(
+                'b2b_shop_review_' . $decision,
+                'b2b',
+                'b2b_customers',
+                $cid,
+                [
+                    'decision'         => $decision,
+                    'approved'         => (int)($res['shop']['approved'] ?? 0),
+                    'kyc_status'       => (string)($res['shop']['kyc_status'] ?? ''),
+                    'rejection_reason' => (string)($res['shop']['rejection_reason'] ?? ''),
+                    'business_name'    => (string)($res['shop']['business_name'] ?? ''),
+                ]
+            );
+        } else {
+            $error = (string)($res['error'] ?? 'Could not review shop.');
+        }
     } elseif ($action === 'add_tier') {
+        require_admin_permission('customers.create');
         $pid   = (int)($_POST['product_id'] ?? 0);
         $minQ  = max(1, (int)($_POST['min_qty'] ?? 1));
         $price = (float)($_POST['price'] ?? 0);
         if ($pid > 0 && $price > 0) {
             $pdo->prepare("INSERT INTO b2b_price_tiers (product_id, min_qty, price) VALUES (?, ?, ?)")
                 ->execute([$pid, $minQ, $price]);
+            $tierId = (int)$pdo->lastInsertId();
+            admin_audit('b2b_add_tier', 'b2b', 'b2b_price_tiers', $tierId, [
+                'product_id' => $pid,
+                'min_qty'    => $minQ,
+                'price'      => $price,
+            ]);
             $message = 'Wholesale price tier added.';
         } else {
             $error = 'Select a valid product and positive wholesale price.';
         }
     } elseif ($action === 'delete_tier') {
+        require_admin_permission('customers.delete');
         $tid = (int)($_POST['tier_id'] ?? 0);
         $pdo->prepare("DELETE FROM b2b_price_tiers WHERE id = ?")->execute([$tid]);
+        admin_audit('b2b_delete_tier', 'b2b', 'b2b_price_tiers', $tid);
         $message = 'Wholesale tier removed.';
     } elseif ($action === 'update_b2b_order') {
         $oid    = (int)($_POST['order_id'] ?? 0);
         $status = (string)($_POST['status'] ?? 'pending');
         if (in_array($status, ['pending', 'confirmed', 'dispatched', 'delivered', 'cancelled'], true)) {
             $pdo->prepare("UPDATE b2b_orders SET status = ? WHERE id = ?")->execute([$status, $oid]);
+            admin_audit('b2b_update_order', 'b2b', 'b2b_orders', $oid, ['status' => $status]);
             $message = "B2B order #{$oid} updated to " . strtoupper($status) . '.';
+        } else {
+            $error = 'Invalid B2B order status.';
         }
+    } else {
+        $error = 'Invalid B2B action.';
     }
     header('Location: b2b.php?msg=' . urlencode($message) . '&err=' . urlencode($error));
     exit;
 }
+
+$canEditB2b    = current_admin_can('customers.edit');
+$canCreateTier = current_admin_can('customers.create');
+$canDeleteTier = current_admin_can('customers.delete');
 
 $b2bCustomers = $pdo->query("SELECT * FROM b2b_customers ORDER BY approved ASC, id DESC")->fetchAll(PDO::FETCH_ASSOC);
 $b2bOrders    = $pdo->query("SELECT o.*, c.business_name, c.phone FROM b2b_orders o LEFT JOIN b2b_customers c ON o.b2b_customer_id = c.id ORDER BY o.id DESC LIMIT 50")->fetchAll(PDO::FETCH_ASSOC);
@@ -84,6 +130,7 @@ $productsList = $pdo->query("SELECT id, name, price FROM products WHERE status =
 $pageTitle = 'B2B Wholesale';
 require_once __DIR__ . '/inc/header.php';
 ?>
+<p style="margin:12px 0;"><a href="/admin/b2b-marketplace.php">Review shop registrations and marketplace products →</a></p>
     <style>
         .card { background:#fff; border-radius:12px; padding:20px; border:1px solid #e2e8f0; margin-bottom:20px; }
         table { width:100%; border-collapse:collapse; }
@@ -106,14 +153,25 @@ require_once __DIR__ . '/inc/header.php';
                 <thead><tr><th>Business</th><th>GST</th><th>Contact</th><th>City</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody>
                     <?php if (empty($b2bCustomers)): ?><tr><td colspan="6" style="color:#94a3b8;text-align:center;">No B2B registrations yet.</td></tr><?php endif; ?>
-                    <?php foreach ($b2bCustomers as $c): $ok = (int)$c['approved'] === 1; ?>
+                    <?php foreach ($b2bCustomers as $c):
+                        $ok = (int)$c['approved'] === 1;
+                        $kyc = strtolower(trim((string)($c['kyc_status'] ?? ($ok ? 'approved' : 'pending'))));
+                        $statusBg = $ok ? '#dcfce7;color:#15803d' : ($kyc === 'rejected' ? '#fee2e2;color:#b91c1c' : '#fef3c7;color:#92400e');
+                        $statusLbl = $ok ? 'Approved' : ($kyc === 'rejected' ? 'Rejected / Revoked' : ucwords(str_replace('_', ' ', $kyc)));
+                    ?>
                     <tr>
                         <td><strong><?= e($c['business_name']) ?></strong></td>
                         <td><?= e($c['gst_number'] ?: '—') ?></td>
                         <td><?= e($c['contact_name']) ?> (<?= e($c['phone']) ?>)</td>
                         <td><?= e($c['city']) ?> - <?= e($c['pincode']) ?></td>
-                        <td><span class="badge" style="background:<?= $ok ? '#dcfce7;color:#15803d' : '#fef3c7;color:#92400e' ?>;"><?= $ok ? 'Approved' : 'Pending' ?></span></td>
                         <td>
+                            <span class="badge" style="background:<?= $statusBg ?>;"><?= e($statusLbl) ?></span>
+                            <?php if (!empty($c['rejection_reason']) && !$ok): ?>
+                                <div style="font-size:0.75rem;color:#991b1b;margin-top:4px;"><?= e($c['rejection_reason']) ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if ($canEditB2b): ?>
                             <form method="POST" style="display:inline;">
                                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                 <input type="hidden" name="action" value="toggle_approve">
@@ -121,6 +179,9 @@ require_once __DIR__ . '/inc/header.php';
                                 <input type="hidden" name="approved" value="<?= $ok ? 0 : 1 ?>">
                                 <button type="submit" class="btn-sm" style="background:<?= $ok ? '#ef4444' : '#0f7b3a' ?>;color:#fff;"><?= $ok ? 'Revoke' : 'Approve' ?></button>
                             </form>
+                            <?php else: ?>
+                                <span style="color:#94a3b8;font-size:0.8rem;">Read-only</span>
+                            <?php endif; ?>
                         </td>
                     </tr>
                     <?php endforeach; ?>
@@ -131,6 +192,7 @@ require_once __DIR__ . '/inc/header.php';
 
         <div class="card">
             <h3 style="margin-bottom:12px;">Wholesale Price Tiers</h3>
+            <?php if ($canCreateTier): ?>
             <form method="POST" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                 <input type="hidden" name="action" value="add_tier">
@@ -144,6 +206,7 @@ require_once __DIR__ . '/inc/header.php';
                 <input type="number" step="0.01" name="price" min="0.01" placeholder="B2B Unit Price ₹" required style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;width:150px;">
                 <button type="submit" class="btn-sm" style="background:#1e3a5f;color:#fff;padding:8px 16px;">+ Add Tier</button>
             </form>
+            <?php endif; ?>
             <table>
                 <thead><tr><th>Product</th><th>Retail Price</th><th>Min Qty</th><th>B2B Price</th><th>Action</th></tr></thead>
                 <tbody>
@@ -155,12 +218,16 @@ require_once __DIR__ . '/inc/header.php';
                         <td><?= (int)$t['min_qty'] ?>+</td>
                         <td><strong>₹<?= number_format((float)$t['price'], 2) ?></strong></td>
                         <td>
+                            <?php if ($canDeleteTier): ?>
                             <form method="POST" style="display:inline;">
                                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                 <input type="hidden" name="action" value="delete_tier">
                                 <input type="hidden" name="tier_id" value="<?= (int)$t['id'] ?>">
                                 <button type="submit" class="btn-sm" style="background:#fee2e2;color:#b91c1c;">Delete</button>
                             </form>
+                            <?php else: ?>
+                                <span style="color:#94a3b8;font-size:0.8rem;">Read-only</span>
+                            <?php endif; ?>
                         </td>
                     </tr>
                     <?php endforeach; ?>
@@ -181,6 +248,7 @@ require_once __DIR__ . '/inc/header.php';
                         <td>₹<?= number_format((float)$o['total'], 2) ?></td>
                         <td><span class="badge" style="background:#e2e8f0;color:#1e293b;"><?= e(strtoupper($o['status'])) ?></span></td>
                         <td>
+                            <?php if ($canEditB2b): ?>
                             <form method="POST" style="display:flex;gap:6px;align-items:center;">
                                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
                                 <input type="hidden" name="action" value="update_b2b_order">
@@ -192,6 +260,9 @@ require_once __DIR__ . '/inc/header.php';
                                 </select>
                                 <button type="submit" class="btn-sm" style="background:#0f7b3a;color:#fff;">Save</button>
                             </form>
+                            <?php else: ?>
+                                <span style="color:#94a3b8;font-size:0.8rem;">Read-only</span>
+                            <?php endif; ?>
                         </td>
                     </tr>
                     <?php endforeach; ?>

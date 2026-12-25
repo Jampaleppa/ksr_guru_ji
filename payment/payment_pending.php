@@ -82,10 +82,11 @@ $utrMask = $utr ? (strlen($utr) > 8
 
 <script>
 const pid = <?= json_encode($paymentId) ?>;
+const stToken = <?= json_encode(SecurityManager::generateStatusToken($paymentId, (int)$payment['order_id'])) ?>;
 let checks = 0;
 async function poll() {
   try {
-    const r = await fetch('/payment-methods/upi/check_status.php?pid=' + encodeURIComponent(pid));
+    const r = await fetch('/payment-methods/upi/check_status.php?pid=' + encodeURIComponent(pid) + '&st=' + encodeURIComponent(stToken));
     const d = await r.json();
     document.getElementById('statusUpdate').textContent = d.message || '';
     if (d.status === 'success' || d.status === 'cod_collected') {

@@ -3585,7 +3585,7 @@ function invoiceUrl(string $code): string
               <h3 style="font-size:1.05rem; font-weight:800; color:#0F172A; margin:0 0 12px 0;">
                 💳 Select Payment Method
               </h3>
-              
+
               <!-- Option 1: Cash on Delivery -->
               <label style="display:flex; align-items:flex-start; gap:12px; background:#F0FDF4; border:2px solid #0D9488; border-radius:12px; padding:14px; margin-bottom:10px; cursor:pointer; transition:0.2s;" id="label-cod">
                 <input type="radio" name="payment_method" value="cod" checked onchange="toggleTabletPayment('cod')" style="margin-top:3px; accent-color:#0D9488;">
@@ -3605,31 +3605,58 @@ function invoiceUrl(string $code): string
               </label>
 
               <!-- UPI Drawer -->
+              <?php
+              require_once __DIR__ . '/../../../payment-methods/upi/config.php';
+              $tabMainDb = null;
+              try {
+                  $dbInc = __DIR__ . '/../../../includes/db.php';
+                  if (is_file($dbInc)) {
+                      require_once $dbInc;
+                      if (function_exists('getDBConnection')) {
+                          $tabMainDb = getDBConnection();
+                      }
+                  }
+              } catch (\Throwable $ignore) {
+              }
+              $tabUpiCfg = getUpiConfig($tabMainDb);
+              $tabUpiAccounts = getCheckoutUpiAccounts($tabMainDb);
+              $tabUpiId = (string)($tabUpiCfg['upi_id'] ?? '');
+              $tabMerchantName = (string)($tabUpiCfg['merchant_name'] ?? 'KSR GURU JI');
+              $tabQrPath = trim((string)($tabUpiCfg['qr_image_path'] ?? ''));
+              $tabTotal = $cart['subtotal'] + DELIVERY_FEE;
+              $tabPayUri = ($tabUpiId !== '') ? ksrBuildUpiPayUri($tabUpiId, $tabMerchantName, $tabTotal, 'Pharmacy Medicines Payment', 'KSR' . substr((string)time(), -7), '5912') : '';
+              $tabPayQuery = ($tabPayUri !== '') ? substr($tabPayUri, strlen('upi://pay?')) : '';
+              ?>
               <div id="tablet-upi-panel" style="display:none; background:#FFFFFF; border:2px solid #0D9488; border-radius:12px; padding:16px; margin-bottom:14px;">
+                <?php if ($tabUpiId !== '' && $tabPayQuery !== ''): ?>
                 <div style="text-align:center; margin-bottom:16px;">
                   <div style="font-weight:800; font-size:0.95rem; color:#0F766E; margin-bottom:4px;">
-                    Scan QR Code to Pay ₹<?= number_format($cart['subtotal'] + DELIVERY_FEE, 2) ?>
+                    Scan QR Code to Pay ₹<?= number_format($tabTotal, 2) ?>
                   </div>
                   <div style="display:inline-block; padding:8px; background:#FFF; border:1.5px solid #0D9488; border-radius:12px; box-shadow:0 4px 12px rgba(13,148,136,0.12);">
-                    <img src="/images/ksr_upi_qr.png" alt="UPI QR Code" style="width:170px; height:170px; object-fit:contain; border-radius:8px; display:block;" onerror="this.src='/QR.png';">
+                    <?php if ($tabQrPath !== '' && is_file(__DIR__ . '/../../../' . ltrim($tabQrPath, '/'))): ?>
+                      <img src="<?= htmlspecialchars('/' . ltrim($tabQrPath, '/'), ENT_QUOTES, 'UTF-8') ?>" alt="UPI QR Code" style="width:170px; height:170px; object-fit:contain; border-radius:8px; display:block;">
+                    <?php else: ?>
+                      <img src="https://api.qrserver.com/v1/create-qr-code/?size=170x170&data=<?= rawurlencode($tabPayUri) ?>" alt="UPI QR Code" style="width:170px; height:170px; object-fit:contain; border-radius:8px; display:block;">
+                    <?php endif; ?>
                   </div>
-                  
+
                   <div style="margin-top:12px;">
                     <div style="font-size:0.78rem; font-weight:700; color:#475569; margin-bottom:6px;">Tap any app to pay directly:</div>
                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:6px; max-width:380px; margin:0 auto;">
-                      <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?= $cart['subtotal'] + DELIVERY_FEE ?>&cu=INR&tn=Pharmacy%20Medicines%20Payment&tr=KSR<?= substr((string)time(),-7) ?>&mc=5912#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end" 
+                      <a href="intent://pay?<?= htmlspecialchars($tabPayQuery, ENT_QUOTES, 'UTF-8') ?>#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end"
                          style="display:flex; align-items:center; justify-content:center; gap:5px; background:#4285F4; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                         Google Pay
                       </a>
-                      <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?= $cart['subtotal'] + DELIVERY_FEE ?>&cu=INR&tn=Pharmacy%20Medicines%20Payment&tr=KSR<?= substr((string)time(),-7) ?>&mc=5912#Intent;scheme=upi;package=com.phonepe.app;end" 
+                      <a href="intent://pay?<?= htmlspecialchars($tabPayQuery, ENT_QUOTES, 'UTF-8') ?>#Intent;scheme=upi;package=com.phonepe.app;end"
                          style="display:flex; align-items:center; justify-content:center; gap:5px; background:#5F259F; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                         PhonePe
                       </a>
-                      <a href="intent://pay?pa=9590902742@ptyes&pn=KSR%20GURU%20JI&am=<?= $cart['subtotal'] + DELIVERY_FEE ?>&cu=INR&tn=Pharmacy%20Medicines%20Payment&tr=KSR<?= substr((string)time(),-7) ?>&mc=5912#Intent;scheme=upi;package=net.one97.paytm;end" 
+                      <a href="intent://pay?<?= htmlspecialchars($tabPayQuery, ENT_QUOTES, 'UTF-8') ?>#Intent;scheme=upi;package=net.one97.paytm;end"
                          style="display:flex; align-items:center; justify-content:center; gap:5px; background:#00BAF2; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                         Paytm
                       </a>
-                      <a href="intent://pay?pa=8088584421@apl&pn=KSR%20GURU%20JI&am=<?= $cart['subtotal'] + DELIVERY_FEE ?>&cu=INR&tn=Pharmacy%20Medicines%20Payment&tr=KSR<?= substr((string)time(),-7) ?>&mc=5912#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end" 
+                      <a href="intent://pay?<?= htmlspecialchars($tabPayQuery, ENT_QUOTES, 'UTF-8') ?>#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end"
                          style="display:flex; align-items:center; justify-content:center; gap:5px; background:#FF9900; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                         Amazon Pay
                       </a>
@@ -3637,22 +3664,21 @@ function invoiceUrl(string $code): string
                   </div>
                 </div>
 
-                <!-- Bank Limit Note -->
-                <div style="margin:10px 0; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:10px; font-size:0.76rem; color:#92400E; line-height:1.4;">
-                  <strong><i class="fas fa-info-circle"></i> Bank Limit Warning?</strong><br>
-                  If Google Pay shows <em>"Exceeded bank limit"</em>, this is an automated self-transfer block.
-                  Tap <strong>PhonePe</strong>, <strong>Paytm</strong>, or select <strong>Cash on Delivery</strong> instead.
+                <div style="font-size:0.78rem; font-weight:700; color:#475569; margin-bottom:6px;">Registered Merchant UPI IDs:</div>
+                <?php foreach ($tabUpiAccounts as $tabAcc): ?>
+                <div style="display:flex; align-items:center; justify-content:space-between; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:8px 12px; margin-bottom:8px;">
+                  <div>
+                    <span style="font-size:0.72rem; color:#64748B; display:block;"><?= htmlspecialchars((string)$tabAcc['name'], ENT_QUOTES, 'UTF-8') ?></span>
+                    <span style="font-family:monospace; font-weight:700; font-size:0.85rem; color:#0F172A;"><?= htmlspecialchars((string)$tabAcc['id'], ENT_QUOTES, 'UTF-8') ?></span>
+                  </div>
+                  <button type="button" onclick="navigator.clipboard.writeText(<?= htmlspecialchars(json_encode((string)$tabAcc['id']), ENT_QUOTES, 'UTF-8') ?>); alert('Copied Merchant UPI ID');" style="border:1px solid #CBD5E1; background:white; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-weight:700; cursor:pointer;">Copy</button>
                 </div>
-
-                <div style="font-size:0.78rem; font-weight:700; color:#475569; margin-bottom:6px;">Registered UPI IDs:</div>
-                <div style="display:flex; align-items:center; justify-content:space-between; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:8px 12px; margin-bottom:6px;">
-                  <span style="font-family:monospace; font-weight:700; font-size:0.85rem; color:#0F172A;">jyampallepparathod-1@oksbi</span>
-                  <button type="button" onclick="navigator.clipboard.writeText('jyampallepparathod-1@oksbi'); alert('Copied SBI UPI ID');" style="border:1px solid #CBD5E1; background:white; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-weight:700; cursor:pointer;">Copy</button>
+                <?php endforeach; ?>
+                <?php else: ?>
+                <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:10px; font-size:0.78rem; color:#92400E; margin-bottom:10px;">
+                  Merchant UPI is not configured yet. Please select <strong>Cash on Delivery</strong> or configure merchant UPI in Admin Payment Settings.
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:8px 12px; margin-bottom:10px;">
-                  <span style="font-family:monospace; font-weight:700; font-size:0.85rem; color:#0F172A;">9590902742@axl</span>
-                  <button type="button" onclick="navigator.clipboard.writeText('9590902742@axl'); alert('Copied PhonePe UPI ID');" style="border:1px solid #CBD5E1; background:white; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-weight:700; cursor:pointer;">Copy</button>
-                </div>
+                <?php endif; ?>
 
                 <label for="payment_txn" style="font-size:0.78rem; font-weight:700; color:#475569; display:block; margin-bottom:4px;">UPI Reference / UTR Number (Optional)</label>
                 <input type="text" id="payment_txn" name="payment_txn" placeholder="12-digit UTR from your payment app" maxlength="50" style="width:100%; padding:10px; border:1px solid #CBD5E1; border-radius:8px; font-size:0.85rem;">

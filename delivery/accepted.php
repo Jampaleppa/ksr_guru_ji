@@ -73,7 +73,7 @@ function markPickup(id) {
     if (!confirm('Mark this order as Picked Up from shop?')) return;
     fetch('../api/delivery_orders.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': (typeof dpCsrfToken === 'function' ? dpCsrfToken() : '') },
         body: JSON.stringify({ action: 'update_status', order_id: id, status: 'picked_up' })
     })
     .then(r => r.json())

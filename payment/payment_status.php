@@ -67,28 +67,54 @@ if ($redirect) { header("Location: {$redirect}"); exit; }
   <div class="spinner" id="spinner"></div>
   <div class="status-msg" id="statusMsg"><?= htmlspecialchars($message) ?></div>
   <p style="font-size:.85rem;color:#aaa;">Amount: <strong><?= $amount ?></strong></p>
-  <p style="font-size:.8rem;color:#ccc;margin-top:1rem;">Checking every 10 seconds…</p>
+  <p style="font-size:.8rem;color:#888;margin-top:1rem;" id="pollMeta">Checking every 5 seconds…</p>
+  <button type="button" id="checkNowBtn" style="margin-top:.5rem;padding:.45rem 1rem;border:1px solid #1a7f4b;border-radius:20px;background:#fff;color:#1a7f4b;font-weight:600;font-size:.82rem;cursor:pointer;">
+    <i class="fas fa-sync-alt"></i> Check Status Now
+  </button>
 </div>
 
 <script>
 const pid = <?= json_encode($paymentId) ?>;
+const stToken = <?= json_encode(SecurityManager::generateStatusToken($paymentId, (int)$payment['order_id'])) ?>;
 let checks = 0;
-const maxChecks = 36; // 6 minutes max
+const maxChecks = 72; // 6 minutes max at 5s intervals
+
+async function fetchStatus() {
+  const endpoints = [
+    '/payment-methods/upi/check_status.php?pid=' + encodeURIComponent(pid) + '&st=' + encodeURIComponent(stToken),
+    '/api/payment/status.php?pid=' + encodeURIComponent(pid) + '&st=' + encodeURIComponent(stToken)
+  ];
+  for (const ep of endpoints) {
+    try {
+      const r = await fetch(ep, { cache: 'no-store', credentials: 'same-origin' });
+      if (!r.ok) continue;
+      const d = await r.json();
+      if (d && (d.success || d.status)) return d;
+    } catch (_) {}
+  }
+  return null;
+}
 
 async function checkStatus() {
-  try {
-    const r = await fetch('/payment-methods/upi/check_status.php?pid=' + encodeURIComponent(pid));
-    const d = await r.json();
+  if (document.visibilityState === 'hidden') return;
+  const d = await fetchStatus();
+  if (d) {
     document.getElementById('statusMsg').textContent = d.message || '';
+    const pollMeta = document.getElementById('pollMeta');
+    if (pollMeta) {
+      pollMeta.textContent = 'Last checked: ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
 
     if (d.status === 'success' || d.status === 'cod_collected') {
       clearInterval(timer);
       window.location.href = '/payment/payment_success.php?pid=' + encodeURIComponent(pid);
+      return;
     } else if (d.terminal && d.status !== 'upi_awaiting' && d.status !== 'upi_pending_verification') {
       clearInterval(timer);
       window.location.href = '/payment/payment_failed.php?pid=' + encodeURIComponent(pid);
+      return;
     }
-  } catch {}
+  }
 
   if (++checks >= maxChecks) {
     clearInterval(timer);
@@ -96,7 +122,13 @@ async function checkStatus() {
   }
 }
 
-const timer = setInterval(checkStatus, 10000);
+document.getElementById('checkNowBtn')?.addEventListener('click', checkStatus);
+window.addEventListener('focus', checkStatus);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkStatus();
+});
+
+const timer = setInterval(checkStatus, 5000);
 checkStatus();
 </script>
 </body>

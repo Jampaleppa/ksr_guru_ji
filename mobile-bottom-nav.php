@@ -5,8 +5,9 @@
 // ============================================================
 $currentPath = $_SERVER['PHP_SELF'] ?? '';
 $cartCount   = 0;
-if (session_status() === PHP_SESSION_NONE) session_start();
-if (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
+// This partial is included after page markup on some routes, so it must not
+// attempt to start a session after response headers have already been sent.
+if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
     $cartCount = array_sum(array_column($_SESSION['cart'], 'qty'));
 }
 ?>

@@ -18,8 +18,30 @@ class ReconciliationManager
      * Sets bank_credits.match_status = 'matched' and inserts reconciliation record.
      * Does NOT transition payment status — caller (via PaymentStateMachine) does that.
      */
-    public function matchCredit(int $bankCreditId, string $paymentId, int $adminId, string $notes = ''): bool
+    private string $lastError = '';
+
+    public function getLastError(): string
     {
+        return $this->lastError;
+    }
+
+    /**
+     * Match an unmatched bank credit to a payment.
+     *
+     * Rejects amount mismatches by default. A mismatch can ONLY be recorded as
+     * 'manual_override' when $allowMismatchOverride is true AND a documented
+     * exception reason (>= 15 characters) is provided by an authorized super_admin.
+     */
+    public function matchCredit(
+        int    $bankCreditId,
+        string $paymentId,
+        int    $adminId,
+        string $notes = '',
+        bool   $allowMismatchOverride = false,
+        string $overrideReason = ''
+    ): bool {
+        $this->lastError = '';
+
         // Verify credit exists and is unmatched
         $cStmt = $this->pdo->prepare(
             "SELECT * FROM payment_bank_credits WHERE id = ? AND match_status = 'unmatched' LIMIT 1"
@@ -28,50 +50,113 @@ class ReconciliationManager
         $credit = $cStmt->fetch(\PDO::FETCH_ASSOC);
 
         if (!$credit) {
+            $this->lastError = 'Bank credit not found or already matched.';
             return false;
         }
 
         // Verify payment exists
         $pStmt = $this->pdo->prepare(
-            "SELECT id, amount_paise FROM payment_transactions WHERE payment_id = ? LIMIT 1"
+            "SELECT id, order_id, amount_paise FROM payment_transactions WHERE payment_id = ? LIMIT 1"
         );
         $pStmt->execute([$paymentId]);
         $payment = $pStmt->fetch(\PDO::FETCH_ASSOC);
 
         if (!$payment) {
+            $this->lastError = 'Payment transaction not found.';
             return false;
         }
 
-        $outcome = ($credit['amount_paise'] === $payment['amount_paise']) ? 'matched' : 'manual_override';
+        $creditAmount   = (int)$credit['amount_paise'];
+        $expectedAmount = (int)$payment['amount_paise'];
+        $reasonClean    = trim($overrideReason);
 
-        // Update bank credit
-        $this->pdo->prepare(
-            "UPDATE payment_bank_credits
-             SET matched_payment_id = ?, match_status = 'matched'
-             WHERE id = ?"
-        )->execute([$payment['id'], $bankCreditId]);
+        if ($creditAmount !== $expectedAmount) {
+            if (!$allowMismatchOverride || mb_strlen($reasonClean) < 15) {
+                $this->lastError = sprintf(
+                    'Amount mismatch rejected: bank credit is ₹%s (%d paise), payment requires ₹%s (%d paise).',
+                    number_format($creditAmount / 100, 2),
+                    $creditAmount,
+                    number_format($expectedAmount / 100, 2),
+                    $expectedAmount
+                );
+                $this->audit->log(
+                    eventType:            'BANK_CREDIT_MISMATCH_REJECTED',
+                    paymentTransactionId: (int)$payment['id'],
+                    orderId:              (int)$payment['order_id'],
+                    notes:                $this->lastError . ($notes !== '' ? " Notes: {$notes}" : ''),
+                    actorType:            'admin',
+                    actorId:              $adminId,
+                );
+                return false;
+            }
+            $outcome   = 'manual_override';
+            $auditNote = sprintf(
+                '[AUTHORIZED MISMATCH OVERRIDE] Bank credit: %d paise vs expected: %d paise. Reason: %s%s',
+                $creditAmount,
+                $expectedAmount,
+                $reasonClean,
+                $notes !== '' ? " | Notes: {$notes}" : ''
+            );
+        } else {
+            $outcome   = 'matched';
+            $auditNote = trim($notes) !== ''
+                ? trim($notes)
+                : "Bank credit #{$bankCreditId} matched ({$creditAmount} paise)";
+        }
 
-        // Insert reconciliation record
-        $this->pdo->prepare(
-            "INSERT INTO payment_reconciliations
-                (payment_transaction_id, bank_credit_id, reconciled_by, outcome, notes)
-             VALUES (?, ?, ?, ?, ?)"
-        )->execute([$payment['id'], $bankCreditId, $adminId, $outcome, $notes]);
+        $startedTx = !$this->pdo->inTransaction();
+        if ($startedTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            // Update bank credit only while still unmatched
+            $upd = $this->pdo->prepare(
+                "UPDATE payment_bank_credits
+                 SET matched_payment_id = ?, match_status = 'matched'
+                 WHERE id = ? AND match_status = 'unmatched'"
+            );
+            $upd->execute([$payment['id'], $bankCreditId]);
+            if ($upd->rowCount() < 1) {
+                if ($startedTx && $this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+                $this->lastError = 'Bank credit was already matched concurrently.';
+                return false;
+            }
 
-        // Update payment.bank_confirmed_ref from bank credit's bank_ref
-        $this->pdo->prepare(
-            "UPDATE payment_transactions SET bank_confirmed_ref = ? WHERE payment_id = ?"
-        )->execute([$credit['bank_ref'], $paymentId]);
+            // Insert reconciliation record
+            $this->pdo->prepare(
+                "INSERT INTO payment_reconciliations
+                    (payment_transaction_id, bank_credit_id, reconciled_by, outcome, notes)
+                 VALUES (?, ?, ?, ?, ?)"
+            )->execute([$payment['id'], $bankCreditId, $adminId, $outcome, $auditNote]);
 
-        $this->audit->log(
-            eventType:            'BANK_CREDIT_MATCHED',
-            paymentTransactionId: (int)$payment['id'],
-            notes:                "Bank credit #{$bankCreditId} matched. Outcome: {$outcome}. {$notes}",
-            actorType:            'admin',
-            actorId:              $adminId,
-        );
+            // Update payment.bank_confirmed_ref from bank credit's bank_ref
+            $this->pdo->prepare(
+                "UPDATE payment_transactions SET bank_confirmed_ref = ? WHERE payment_id = ?"
+            )->execute([$credit['bank_ref'], $paymentId]);
 
-        return true;
+            $this->audit->log(
+                eventType:            $outcome === 'manual_override' ? 'BANK_CREDIT_MANUAL_OVERRIDE' : 'BANK_CREDIT_MATCHED',
+                paymentTransactionId: (int)$payment['id'],
+                orderId:              (int)$payment['order_id'],
+                notes:                "Bank credit #{$bankCreditId} matched. Outcome: {$outcome}. {$auditNote}",
+                actorType:            'admin',
+                actorId:              $adminId,
+            );
+
+            if ($startedTx) {
+                $this->pdo->commit();
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($startedTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            $this->lastError = 'Reconciliation failed: ' . $e->getMessage();
+            error_log('ReconciliationManager::matchCredit error: ' . $e->getMessage());
+            return false;
+        }
     }
 
     /** Fetch all unmatched bank credits. */

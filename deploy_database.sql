@@ -540,3 +540,306 @@ INSERT IGNORE INTO `settings` (`key`, `value`) VALUES
 ('tax_percent', '5.00');
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- ========================================================
+-- B2B 10K-SHOP MARKETPLACE & OWNER DIGEST SCHEMA (ADDITIVE)
+-- Compatible with MySQL 5.7+, MySQL 8.0+, MariaDB, and TiDB
+-- ========================================================
+
+SET FOREIGN_KEY_CHECKS = 0;
+
+CREATE TABLE IF NOT EXISTS `b2b_customers` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` int(11) NOT NULL,
+  `business_name` varchar(150) NOT NULL,
+  `shop_slug` varchar(160) DEFAULT NULL,
+  `shop_category` varchar(100) DEFAULT NULL,
+  `shop_type` varchar(60) DEFAULT NULL,
+  `owner_name` varchar(120) DEFAULT NULL,
+  `gst_number` varchar(20) DEFAULT NULL,
+  `pan_number` varchar(20) DEFAULT NULL,
+  `fssai_number` varchar(30) DEFAULT NULL,
+  `contact_name` varchar(100) NOT NULL,
+  `phone` varchar(15) NOT NULL,
+  `whatsapp_number` varchar(20) DEFAULT NULL,
+  `secondary_phone` varchar(20) DEFAULT NULL,
+  `email` varchar(150) DEFAULT NULL,
+  `address` text NOT NULL,
+  `city` varchar(80) NOT NULL,
+  `state` varchar(80) NOT NULL DEFAULT 'Karnataka',
+  `pincode` varchar(10) NOT NULL,
+  `shop_description` text DEFAULT NULL,
+  `opening_hours` varchar(120) DEFAULT NULL,
+  `delivery_radius_km` decimal(6,2) DEFAULT 10.00,
+  `min_order_amount` decimal(10,2) DEFAULT 0.00,
+  `shop_logo` varchar(255) DEFAULT NULL,
+  `shop_banner` varchar(255) DEFAULT NULL,
+  `bank_account_holder` varchar(120) DEFAULT NULL,
+  `bank_account_number` varchar(40) DEFAULT NULL,
+  `bank_ifsc` varchar(20) DEFAULT NULL,
+  `bank_name` varchar(120) DEFAULT NULL,
+  `upi_id` varchar(120) DEFAULT NULL,
+  `approved` tinyint(1) NOT NULL DEFAULT 0,
+  `kyc_status` varchar(30) NOT NULL DEFAULT 'draft',
+  `rejection_reason` text DEFAULT NULL,
+  `approved_at` datetime DEFAULT NULL,
+  `whatsapp_opt_in` tinyint(1) NOT NULL DEFAULT 1,
+  `notify_daily` tinyint(1) NOT NULL DEFAULT 1,
+  `notify_weekly` tinyint(1) NOT NULL DEFAULT 1,
+  `notify_monthly` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_b2b_cust_app_kyc_id` (`approved`, `kyc_status`, `id`),
+  KEY `idx_b2b_cust_kyc_app_id` (`kyc_status`, `approved`, `id`),
+  KEY `idx_b2b_cust_user` (`user_id`),
+  KEY `idx_b2b_cust_cat_app` (`shop_category`, `approved`),
+  KEY `idx_b2b_cust_city_app` (`city`, `approved`),
+  KEY `idx_b2b_cust_pin_app` (`pincode`, `approved`),
+  KEY `idx_b2b_cust_slug` (`shop_slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_orders` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `b2b_customer_id` int(11) NOT NULL,
+  `user_id` int(11) NOT NULL,
+  `order_number` varchar(30) NOT NULL,
+  `status` varchar(30) NOT NULL DEFAULT 'pending',
+  `subtotal` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `delivery_charge` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `total` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `notes` text DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_b2b_order_number` (`order_number`),
+  KEY `idx_b2b_ord_cust_created` (`b2b_customer_id`, `created_at`),
+  KEY `idx_b2b_ord_user` (`user_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_order_items` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `order_id` int(11) NOT NULL,
+  `product_id` int(11) DEFAULT NULL,
+  `b2b_shop_product_id` int(11) DEFAULT NULL,
+  `b2b_customer_id` int(11) DEFAULT NULL,
+  `seller_shop_id` int(11) DEFAULT NULL,
+  `product_name` varchar(200) NOT NULL,
+  `unit_price` decimal(10,2) NOT NULL,
+  `qty` int(11) NOT NULL,
+  `total` decimal(12,2) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_b2b_oi_order` (`order_id`),
+  KEY `idx_b2b_oi_cust_order` (`b2b_customer_id`, `order_id`),
+  KEY `idx_boi_seller_shop` (`seller_shop_id`, `order_id`),
+  KEY `idx_boi_shop_prod` (`b2b_shop_product_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_price_tiers` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `product_id` int(11) NOT NULL,
+  `min_qty` int(11) NOT NULL DEFAULT 1,
+  `price` decimal(10,2) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_b2b_pt_prod_qty` (`product_id`, `min_qty`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_shop_products` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `b2b_customer_id` int(11) NOT NULL,
+  `catalogue_product_id` int(11) DEFAULT NULL,
+  `product_name` varchar(200) NOT NULL,
+  `slug` varchar(220) DEFAULT NULL,
+  `sku` varchar(80) DEFAULT NULL,
+  `barcode` varchar(80) DEFAULT NULL,
+  `brand` varchar(120) DEFAULT NULL,
+  `category` varchar(100) DEFAULT NULL,
+  `description` text DEFAULT NULL,
+  `unit` varchar(40) NOT NULL DEFAULT 'unit',
+  `selling_price` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `mrp` decimal(12,2) DEFAULT 0.00,
+  `wholesale_min_qty` int(11) NOT NULL DEFAULT 1,
+  `wholesale_price` decimal(12,2) DEFAULT 0.00,
+  `stock` int(11) NOT NULL DEFAULT 0,
+  `low_stock_threshold` int(11) NOT NULL DEFAULT 5,
+  `image_path` varchar(255) DEFAULT NULL,
+  `listing_tag` varchar(30) NOT NULL DEFAULT 'standard',
+  `is_unique` tinyint(1) NOT NULL DEFAULT 0,
+  `is_best_seller` tinyint(1) NOT NULL DEFAULT 0,
+  `sales_count` int(11) NOT NULL DEFAULT 0,
+  `views_count` int(11) NOT NULL DEFAULT 0,
+  `approval_status` varchar(30) NOT NULL DEFAULT 'pending',
+  `rejection_reason` text DEFAULT NULL,
+  `status` varchar(30) NOT NULL DEFAULT 'active',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_b2b_sp_shop_app_stat_id` (`b2b_customer_id`, `approval_status`, `status`, `id`),
+  KEY `idx_b2b_sp_unique_app_stat_id` (`is_unique`, `approval_status`, `status`, `id`),
+  KEY `idx_b2b_sp_best_sales_app` (`is_best_seller`, `sales_count`, `approval_status`),
+  KEY `idx_b2b_sp_cat_app_stat` (`category`, `approval_status`, `status`),
+  KEY `idx_b2b_sp_shop_sku` (`b2b_customer_id`, `sku`),
+  KEY `idx_b2b_sp_barcode` (`barcode`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_import_jobs` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `b2b_customer_id` int(11) NOT NULL,
+  `filename` varchar(255) NOT NULL,
+  `total_rows` int(11) NOT NULL DEFAULT 0,
+  `imported_rows` int(11) NOT NULL DEFAULT 0,
+  `updated_rows` int(11) NOT NULL DEFAULT 0,
+  `failed_rows` int(11) NOT NULL DEFAULT 0,
+  `error_summary` text DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_b2b_imp_shop_id` (`b2b_customer_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `b2b_owner_notification_logs` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `b2b_customer_id` int(11) NOT NULL,
+  `period_type` varchar(20) NOT NULL,
+  `period_key` varchar(20) NOT NULL,
+  `channel` varchar(40) NOT NULL DEFAULT 'whatsapp',
+  `recipient_phone` varchar(30) DEFAULT NULL,
+  `message_text` text DEFAULT NULL,
+  `metrics_json` text DEFAULT NULL,
+  `delivery_status` varchar(30) NOT NULL DEFAULT 'pending',
+  `provider_driver` varchar(60) DEFAULT NULL,
+  `error_message` text DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `sent_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_b2b_notif_period` (`b2b_customer_id`, `period_type`, `period_key`, `channel`),
+  KEY `idx_b2b_notif_status` (`delivery_status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Idempotent additive columns for existing b2b_customers & b2b_order_items tables
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_slug') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_slug` varchar(160) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_category') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_category` varchar(100) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_type') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_type` varchar(60) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'owner_name') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `owner_name` varchar(120) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'whatsapp_number') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `whatsapp_number` varchar(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'secondary_phone') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `secondary_phone` varchar(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'pan_number') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `pan_number` varchar(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'fssai_number') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `fssai_number` varchar(30) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_description') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_description` text NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'opening_hours') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `opening_hours` varchar(120) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'delivery_radius_km') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `delivery_radius_km` decimal(6,2) NULL DEFAULT 10.00', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'min_order_amount') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `min_order_amount` decimal(10,2) NULL DEFAULT 0.00', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_logo') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_logo` varchar(255) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'shop_banner') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `shop_banner` varchar(255) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'bank_account_holder') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `bank_account_holder` varchar(120) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'bank_account_number') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `bank_account_number` varchar(40) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'bank_ifsc') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `bank_ifsc` varchar(20) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'bank_name') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `bank_name` varchar(120) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'upi_id') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `upi_id` varchar(120) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'kyc_status') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `kyc_status` varchar(30) NOT NULL DEFAULT ''draft''', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'rejection_reason') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `rejection_reason` text NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'approved_at') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `approved_at` datetime NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'whatsapp_opt_in') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `whatsapp_opt_in` tinyint(1) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'notify_daily') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `notify_daily` tinyint(1) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'notify_weekly') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `notify_weekly` tinyint(1) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'notify_monthly') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `notify_monthly` tinyint(1) NOT NULL DEFAULT 1', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND COLUMN_NAME = 'updated_at') = 0, 'ALTER TABLE `b2b_customers` ADD COLUMN `updated_at` datetime NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_app_kyc_id') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_app_kyc_id` (`approved`, `kyc_status`, `id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_kyc_app_id') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_kyc_app_id` (`kyc_status`, `approved`, `id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_user') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_user` (`user_id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_cat_app') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_cat_app` (`shop_category`, `approved`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_city_app') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_city_app` (`city`, `approved`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_pin_app') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_pin_app` (`pincode`, `approved`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_customers' AND INDEX_NAME = 'idx_b2b_cust_slug') = 0, 'ALTER TABLE `b2b_customers` ADD INDEX `idx_b2b_cust_slug` (`shop_slug`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND COLUMN_NAME = 'b2b_shop_product_id') = 0, 'ALTER TABLE `b2b_order_items` ADD COLUMN `b2b_shop_product_id` int(11) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND COLUMN_NAME = 'b2b_customer_id') = 0, 'ALTER TABLE `b2b_order_items` ADD COLUMN `b2b_customer_id` int(11) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND COLUMN_NAME = 'seller_shop_id') = 0, 'ALTER TABLE `b2b_order_items` ADD COLUMN `seller_shop_id` int(11) NULL DEFAULT NULL', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND INDEX_NAME = 'idx_b2b_oi_order') = 0, 'ALTER TABLE `b2b_order_items` ADD INDEX `idx_b2b_oi_order` (`order_id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND INDEX_NAME = 'idx_b2b_oi_cust_order') = 0, 'ALTER TABLE `b2b_order_items` ADD INDEX `idx_b2b_oi_cust_order` (`b2b_customer_id`, `order_id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND INDEX_NAME = 'idx_boi_seller_shop') = 0, 'ALTER TABLE `b2b_order_items` ADD INDEX `idx_boi_seller_shop` (`seller_shop_id`, `order_id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+SET @b2b_ddl = IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'b2b_order_items' AND INDEX_NAME = 'idx_boi_shop_prod') = 0, 'ALTER TABLE `b2b_order_items` ADD INDEX `idx_boi_shop_prod` (`b2b_shop_product_id`)', 'SELECT 1');
+PREPARE ksr_b2b_stmt FROM @b2b_ddl; EXECUTE ksr_b2b_stmt; DEALLOCATE PREPARE ksr_b2b_stmt;
+
+UPDATE `b2b_customers` SET `kyc_status` = 'approved' WHERE `approved` = 1 AND (`kyc_status` IS NULL OR `kyc_status` = '' OR `kyc_status` = 'draft') AND `id` > 0;
+
+SET FOREIGN_KEY_CHECKS = 1;
+

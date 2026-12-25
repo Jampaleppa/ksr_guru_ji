@@ -8,12 +8,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/../includes/inventory.php';
-
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
 
 $pdo      = getDBConnection();
 $isMysql  = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite';
@@ -82,7 +79,7 @@ if (!$userId) {
 // Find existing B2B profile
 $b2bCustomer = null;
 try {
-    $st = $pdo->prepare("SELECT * FROM b2b_customers WHERE user_id = ? LIMIT 1");
+    $st = $pdo->prepare("SELECT * FROM b2b_customers WHERE user_id = ? ORDER BY id DESC LIMIT 1");
     $st->execute([$userId]);
     $b2bCustomer = $st->fetch(PDO::FETCH_ASSOC) ?: null;
 } catch (Throwable $ignore) {
@@ -319,6 +316,8 @@ if ($b2bCustomer) {
   <?php if ($b2bCustomer): ?>
     <span style="font-size:.82rem;background:rgba(255,255,255,.15);padding:4px 10px;border-radius:16px;"><?= htmlspecialchars($b2bCustomer['business_name']) ?></span>
   <?php endif; ?>
+  <a href="/b2b/owner.php" style="color:#fff;font-size:.85rem;font-weight:700;white-space:nowrap;">Shop Owner Portal</a>
+  <a href="/b2b/marketplace.php" style="color:#fff;font-size:.85rem;font-weight:700;white-space:nowrap;">Shop Marketplace</a>
 </header>
 <div class="container">
 

@@ -2,13 +2,12 @@
 // ============================================================
 // api/order.php - Order REST API
 // ============================================================
-require_once '../config.php';
-require_once '../functions.php';
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/payment-core/SecurityManager.php';
 
-// --- CORS Headers ---
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key');
+// --- CORS Headers (strict origin allowlist; no wildcard *) ---
+(new \KsrPay\SecurityManager())->sendCORSHeaders();
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
@@ -18,28 +17,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 try {
     $pdo = getDBConnection();
 } catch (PDOException $e) {
+    error_log('order.php DB error: ' . $e->getMessage());
     http_response_code(500);
     header('Content-Type: application/json');
-    echo json_encode(['error' => 'Database connection failed: ' . $e->getMessage()]);
+    echo json_encode(['error' => 'Service temporarily unavailable.']);
     exit;
 }
 
 // --- Authentication ---
-// Accept API key via header 'X-API-Key' or query param 'api_key'
-// Also support session-based auth for admin (if called from same domain)
-$apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? '';
+$apiKey = (string)($_SERVER['HTTP_X_API_KEY'] ?? '');
 $isAuthenticated = false;
 
-// 1. Check API key (should be stored in config or database)
-$validApiKey = defined('KSR_API_KEY') ? KSR_API_KEY : ''; // Set KSR_API_KEY env var in production
-if (!empty($validApiKey) && $apiKey === $validApiKey) {
+$validApiKey = defined('KSR_API_KEY') ? (string)KSR_API_KEY : '';
+if ($validApiKey !== '' && $apiKey !== '' && hash_equals($validApiKey, $apiKey)) {
     $isAuthenticated = true;
 }
 
-// 2. Fallback to session-based admin authentication
-if (!$isAuthenticated && session_status() === PHP_SESSION_NONE) {
-    session_start();
-    if (isset($_SESSION['admin_id']) && isset($_SESSION['role']) && $_SESSION['role'] === 'admin') {
+if (!$isAuthenticated) {
+    if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+        session_start();
+    }
+    $role = strtolower((string)($_SESSION['user_role'] ?? $_SESSION['role'] ?? ''));
+    if ((!empty($_SESSION['admin_auth_id']) || !empty($_SESSION['admin_id']) || !empty($_SESSION['user_id']))
+        && in_array($role, ['admin', 'super_admin'], true)
+    ) {
         $isAuthenticated = true;
     }
 }
@@ -143,7 +144,8 @@ if ($method === 'GET') {
             jsonResponse(['success' => true, 'orders' => $orders, 'count' => count($orders)]);
         }
     } catch (PDOException $e) {
-        jsonResponse(['error' => 'Database error: ' . $e->getMessage()], 500);
+        error_log('order.php DB error: ' . $e->getMessage());
+        jsonResponse(['error' => 'Database operation failed.'], 500);
     }
 }
 
@@ -273,7 +275,8 @@ if ($method === 'POST') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        jsonResponse(['error' => 'Database error: ' . $e->getMessage()], 500);
+        error_log('order.php DB error: ' . $e->getMessage());
+        jsonResponse(['error' => 'Database operation failed.'], 500);
     }
 }
 
@@ -318,7 +321,8 @@ if ($method === 'PUT') {
 
         jsonResponse(['success' => true, 'order' => $order, 'message' => 'Order updated']);
     } catch (PDOException $e) {
-        jsonResponse(['error' => 'Database error: ' . $e->getMessage()], 500);
+        error_log('order.php DB error: ' . $e->getMessage());
+        jsonResponse(['error' => 'Database operation failed.'], 500);
     }
 }
 
@@ -346,7 +350,8 @@ if ($method === 'DELETE') {
 
         jsonResponse(['success' => true, 'message' => 'Order deleted']);
     } catch (PDOException $e) {
-        jsonResponse(['error' => 'Database error: ' . $e->getMessage()], 500);
+        error_log('order.php DB error: ' . $e->getMessage());
+        jsonResponse(['error' => 'Database operation failed.'], 500);
     }
 }
 

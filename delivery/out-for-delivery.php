@@ -103,7 +103,7 @@ function markDelivered(id) {
     if (!confirm('Confirm order delivered successfully?')) return;
     fetch('../api/delivery_orders.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': (typeof dpCsrfToken === 'function' ? dpCsrfToken() : '') },
         body: JSON.stringify({ action: 'update_status', order_id: id, status: 'delivered' })
     })
     .then(r => r.json())
@@ -124,7 +124,7 @@ function confirmFail() {
     const note   = document.getElementById('failNote').value;
     fetch('../api/delivery_orders.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': (typeof dpCsrfToken === 'function' ? dpCsrfToken() : '') },
         body: JSON.stringify({ action: 'update_status', order_id: currentFailOrderId, status: 'failed', reason, note })
     })
     .then(r => r.json())

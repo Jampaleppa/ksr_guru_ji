@@ -735,6 +735,12 @@ a {
   color: var(--text-muted);
 }
 
+.service-item-link {
+  display: contents;
+  text-decoration: none;
+  color: inherit;
+}
+
 /* ============================================================
    SECTION HEADERS
    ============================================================ */
@@ -1302,6 +1308,12 @@ a {
   font-size: 0.95rem;
   font-weight: 700;
   margin-bottom: 4px;
+}
+
+.feature-card-link {
+  text-decoration: none;
+  color: inherit;
+  display: block;
 }
 
 .delivery-item lottie-player {
@@ -1941,12 +1953,12 @@ a {
   font-family: var(--font-family, "Inter", sans-serif);
 }
 .main-footer a {
-  color: var(--text-muted, #cbd5e1);
+  color: #e8f5e9;
   text-decoration: none;
   transition: var(--transition, 0.2s);
 }
 .main-footer a:hover {
-  color: var(--color-primary, #0f7b3a);
+  color: #0f7b3a;
   padding-left: 4px;
 }
 .footer-content {
@@ -1962,7 +1974,7 @@ a {
 }
 .footer-section h3,
 .footer-section h4 {
-  color: var(--text-primary, #fff);
+  color: #e8f5e9;
   margin-bottom: 1rem;
   font-weight: 700;
   font-size: 1.1rem;
@@ -2008,10 +2020,10 @@ a {
   padding-top: 1.5rem;
   font-size: 0.85rem;
   margin-top: 2rem;
-  color: var(--text-muted, #cbd5e1);
+  color: #e8f5e9;
 }
 .footer-bottom a {
-  color: var(--text-primary, #fff);
+  color: #e8f5e9;
   font-weight: 500;
 }
 .footer-bottom a:hover {

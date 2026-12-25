@@ -46,7 +46,7 @@ if (!$doctor) {
 
         .page-title { font-size: 1.8rem; font-weight: 800; color: var(--clr-primary-dark); margin-bottom: 6px; }
         .security-badge { font-size: 0.95rem; font-weight: 700; color: #16A34A; margin-bottom: 24px; display: flex; align-items: center; gap: 8px; }
-        
+
         .step-tracker { display: flex; align-items: center; gap: 8px; font-size: 0.95rem; font-weight: 600; color: var(--clr-text-secondary); margin-bottom: 28px; }
         .dots { display: flex; gap: 6px; }
         .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--clr-border); }
@@ -55,7 +55,7 @@ if (!$doctor) {
 
         /* Block formatting */
         .card-panel { background: white; border-radius: var(--radius-lg); border: 1px solid var(--clr-border); padding: 24px; margin-bottom: 24px; box-shadow: var(--shadow-sm); }
-        
+
         /* Summary Block */
         .summary-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--clr-border); }
         .doc-name { font-size: 1.15rem; font-weight: 800; color: var(--clr-text-primary); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
@@ -72,22 +72,22 @@ if (!$doctor) {
         .pay-method-card { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border: 2px solid var(--clr-border); border-radius: var(--radius-md); margin-bottom: 12px; cursor: pointer; transition: 0.2s; background: white; }
         .pay-method-card:hover { border-color: var(--clr-primary-light); background: #F8FAFC; }
         .pay-method-card.selected { border-color: var(--clr-primary); background: #F0FDF4; }
-        
+
         .pay-left { display: flex; align-items: center; gap: 16px; }
         .pay-icon { font-size: 1.5rem; }
         .pay-title { font-weight: 800; color: var(--clr-text-primary); margin-bottom: 4px; font-size: 1.05rem; }
         .pay-desc { font-size: 0.85rem; color: var(--clr-text-secondary); }
-        
+
         .pay-radio { width: 22px; height: 22px; border: 2px solid var(--clr-border); border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
         .pay-method-card.selected .pay-radio { border-color: var(--clr-primary); }
         .pay-method-card.selected .pay-radio::after { content: ''; width: 12px; height: 12px; background: var(--clr-primary); border-radius: 50%; }
 
         .upi-expansion { padding: 22px; background: white; border: 2px solid var(--clr-primary); border-top: none; border-radius: 0 0 var(--radius-md) var(--radius-md); margin-top: -14px; margin-bottom: 16px; display: none; }
-        
+
         /* Breakdown */
         .breakdown-row { display: flex; justify-content: space-between; font-size: 1rem; color: var(--clr-text-secondary); margin-bottom: 12px; font-weight: 500; }
         .breakdown-total { border-top: 1px dashed var(--clr-border); padding-top: 16px; margin-top: 8px; display: flex; justify-content: space-between; font-weight: 900; font-size: 1.35rem; color: var(--clr-primary-dark); }
-        
+
         /* Sticky Button */
         .btn-sticky-container { position: fixed; bottom: 0; left: 0; width: 100%; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); background: white; border-top: 1px solid var(--clr-border); box-shadow: 0 -4px 16px rgba(0,0,0,0.08); text-align: center; z-index: 50; }
         .btn-pay { width: 100%; max-width: 680px; padding: 16px; font-size: 1.1rem; font-weight: 800; background: var(--clr-primary); color: white; border: none; border-radius: var(--radius-md); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 10px; transition: 0.3s; box-shadow: 0 6px 20px rgba(37,99,235,0.3); min-height: 48px; }
@@ -140,14 +140,14 @@ if (!$doctor) {
 
 <nav class="navbar" style="background: white; border-bottom:1px solid #E2E8F0;">
     <div class="container" style="display:flex; align-items:center; gap:12px;">
-        <img src="QR.png" alt="Logo" style="height:36px; width:36px; object-fit:contain; border-radius:6px;" onerror="this.style.display='none';">
+        <img src="../../company_logo.jpg" alt="KSR Guru Ji Logo" style="height:36px; width:36px; object-fit:contain; border-radius:6px;" onerror="this.style.display='none';">
         <a href="index.php" class="navbar-brand" style="font-weight:800; color:#0F172A;"><i class="fas fa-heartbeat" style="color:#2563EB;"></i> KSR GURU JI DOCTOR ASSIST</a>
     </div>
 </nav>
 
 <div class="flow-container">
     <a href="javascript:history.back()" class="back-link"><i class="fas fa-arrow-left"></i> Back to Review</a>
-    
+
     <h1 class="page-title">Payment & Confirmation</h1>
     <div class="security-badge"><i class="fas fa-shield-alt"></i> Protected by KSR GURU JI Healthcare Protocol</div>
 
@@ -177,7 +177,7 @@ if (!$doctor) {
 
     <!-- 3. Payment Methods -->
     <h2 class="section-title">SELECT PAYMENT METHOD</h2>
-    
+
     <!-- UPI METHOD (QR & ID) -->
     <div class="pay-method-card selected" id="pm-upi" onclick="selectMethod('upi')">
         <div class="pay-left">
@@ -186,7 +186,7 @@ if (!$doctor) {
             </div>
             <div>
                 <div class="pay-title" style="display:flex; align-items:center; gap:8px;">
-                    UPI / QR Code Scan & Pay 
+                    UPI / QR Code Scan & Pay
                     <span style="background:#DCFCE7; color:#166534; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:800;">INSTANT</span>
                 </div>
                 <div class="pay-desc">GPay • PhonePe • Paytm • BHIM • Amazon Pay</div>
@@ -194,95 +194,75 @@ if (!$doctor) {
         </div>
         <div class="pay-radio"></div>
     </div>
-    
+
     <div class="upi-expansion" id="upi-box" style="display:block;">
+        <?php
+        require_once __DIR__ . '/../../payment-methods/upi/config.php';
+        $thPayUpiCfg = getUpiConfig($pdo);
+        $thPayUpiAccounts = getCheckoutUpiAccounts($pdo);
+        $thPayPrimaryUpi = (string)($thPayUpiCfg['upi_id'] ?? '');
+        $thPayMerchantName = (string)($thPayUpiCfg['merchant_name'] ?? 'KSR GURU JI');
+        $thPayQrImg = trim((string)($thPayUpiCfg['qr_image_path'] ?? ''));
+        $thPayDeepUri = ($thPayPrimaryUpi !== '') ? ksrBuildUpiPayUri($thPayPrimaryUpi, $thPayMerchantName, $totalFee, 'Doctor Consultation Fee', 'KSR' . substr((string)time(), -7), '8011') : '';
+        $thPayDeepQuery = ($thPayDeepUri !== '') ? substr($thPayDeepUri, strlen('upi://pay?')) : '';
+        ?>
         <div style="text-align:center; margin-bottom:20px;">
+            <?php if ($thPayPrimaryUpi !== '' && $thPayDeepQuery !== ''): ?>
             <div style="font-weight:800; color:var(--clr-primary-dark); font-size:1.1rem; margin-bottom:4px;">Scan QR Code to Pay ₹<?php echo number_format($totalFee, 2); ?></div>
             <div style="font-size:0.85rem; color:var(--clr-text-secondary); margin-bottom:14px;">Open Google Pay, PhonePe, Paytm, or BHIM & scan the QR code</div>
-            
+
             <div style="display:inline-block; padding:12px; background:white; border-radius:16px; border:2px solid #E2E8F0; box-shadow:0 8px 24px rgba(0,0,0,0.06);">
-                <img src="QR.png" alt="KSR GURU JI UPI QR Code" style="width:210px; height:210px; object-fit:contain; display:block; border-radius:8px;" onerror="this.src='/images/ksr_upi_qr.png';">
+                <?php if ($thPayQrImg !== '' && is_file(__DIR__ . '/../../' . ltrim($thPayQrImg, '/'))): ?>
+                    <img src="<?php echo htmlspecialchars('/' . ltrim($thPayQrImg, '/'), ENT_QUOTES, 'UTF-8'); ?>" alt="KSR GURU JI UPI QR Code" style="width:210px; height:210px; object-fit:contain; display:block; border-radius:8px;">
+                <?php else: ?>
+                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=<?php echo rawurlencode($thPayDeepUri); ?>" alt="KSR GURU JI UPI QR Code" style="width:210px; height:210px; object-fit:contain; display:block; border-radius:8px;">
+                <?php endif; ?>
             </div>
-            
+
             <!-- 1-Click UPI App Launchers for Mobile -->
             <div style="margin-top:16px;">
                 <div style="font-size:0.8rem; font-weight:700; color:#475569; margin-bottom:8px;">Or tap any app to pay directly:</div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; max-width:440px; margin:0 auto;">
-                    <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?php echo $totalFee; ?>&cu=INR&tn=Doctor%20Consultation%20Fee&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=8011#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end" 
+                    <a href="intent://pay?<?php echo htmlspecialchars($thPayDeepQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end"
                        style="display:flex; align-items:center; justify-content:center; gap:6px; background:#4285F4; color:white; padding:10px 12px; border-radius:10px; font-weight:700; font-size:0.82rem; text-decoration:none; box-shadow:0 2px 6px rgba(66,133,244,0.3);">
                         <i class="fab fa-google-pay" style="font-size:1.1rem;"></i> Google Pay
                     </a>
-                    <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?php echo $totalFee; ?>&cu=INR&tn=Doctor%20Consultation%20Fee&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=8011#Intent;scheme=upi;package=com.phonepe.app;end" 
+                    <a href="intent://pay?<?php echo htmlspecialchars($thPayDeepQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=com.phonepe.app;end"
                        style="display:flex; align-items:center; justify-content:center; gap:6px; background:#5F259F; color:white; padding:10px 12px; border-radius:10px; font-weight:700; font-size:0.82rem; text-decoration:none; box-shadow:0 2px 6px rgba(95,37,159,0.3);">
                         <i class="fas fa-mobile-alt"></i> PhonePe
                     </a>
-                    <a href="intent://pay?pa=9590902742@ptyes&pn=KSR%20GURU%20JI&am=<?php echo $totalFee; ?>&cu=INR&tn=Doctor%20Consultation%20Fee&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=8011#Intent;scheme=upi;package=net.one97.paytm;end" 
+                    <a href="intent://pay?<?php echo htmlspecialchars($thPayDeepQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=net.one97.paytm;end"
                        style="display:flex; align-items:center; justify-content:center; gap:6px; background:#00BAF2; color:white; padding:10px 12px; border-radius:10px; font-weight:700; font-size:0.82rem; text-decoration:none; box-shadow:0 2px 6px rgba(0,186,242,0.3);">
                         <i class="fas fa-wallet"></i> Paytm
                     </a>
-                    <a href="intent://pay?pa=8088584421@apl&pn=KSR%20GURU%20JI&am=<?php echo $totalFee; ?>&tr=KSR<?php echo substr((string)time(),-7); ?>&cu=INR&tn=Doctor%20Consultation%20Fee&mc=8011#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end" 
+                    <a href="intent://pay?<?php echo htmlspecialchars($thPayDeepQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end"
                        style="display:flex; align-items:center; justify-content:center; gap:6px; background:#FF9900; color:white; padding:10px 12px; border-radius:10px; font-weight:700; font-size:0.82rem; text-decoration:none; box-shadow:0 2px 6px rgba(255,153,0,0.3);">
                         <i class="fab fa-amazon"></i> Amazon Pay
                     </a>
                 </div>
             </div>
-        </div>
-
-        <!-- Bank Limit Notice Banner -->
-        <div style="margin:14px 0; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:12px; font-size:0.8rem; color:#92400E; text-align:left; line-height:1.45;">
-            <strong><i class="fas fa-info-circle"></i> Seeing "Exceeded bank limit" in Google Pay?</strong><br>
-            If your bank displays an <em>"exceeded limit"</em> warning, this happens when paying an account linked to the same phone/owner.
-            <div style="margin-top:4px;">
-                💡 <strong>Quick Fix:</strong> Tap <strong>PhonePe</strong> or <strong>Paytm</strong> above, scan the <strong>QR Code</strong>, or choose <strong>Pay on Visit</strong> below.
-            </div>
+            <?php endif; ?>
         </div>
 
         <div style="border-top:1px dashed #CBD5E1; padding-top:16px;">
+            <?php if (!empty($thPayUpiAccounts)): ?>
             <div style="font-size:0.85rem; font-weight:800; color:var(--clr-text-secondary); margin-bottom:12px; text-transform:uppercase; letter-spacing:0.5px;">Registered Merchant UPI IDs:</div>
-            
-            <!-- UPI ID 1 -->
+            <?php foreach ($thPayUpiAccounts as $accIdx => $thPayAcc): ?>
             <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:8px;">
                 <div>
-                    <span style="font-size:0.75rem; color:#64748B; font-weight:600; display:block;">Primary SBI UPI</span>
-                    <strong style="font-family:monospace; font-size:1rem; color:#0F172A;" id="upi-val-1">jyampallepparathod-1@oksbi</strong>
+                    <span style="font-size:0.75rem; color:#64748B; font-weight:600; display:block;"><?php echo htmlspecialchars((string)$thPayAcc['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                    <strong style="font-family:monospace; font-size:1rem; color:#0F172A;" id="upi-val-<?php echo (int)$accIdx + 1; ?>"><?php echo htmlspecialchars((string)$thPayAcc['id'], ENT_QUOTES, 'UTF-8'); ?></strong>
                 </div>
-                <button type="button" onclick="copyUPI('jyampallepparathod-1@oksbi', this)" style="border:none; background:#E2E8F0; color:#0F172A; padding:7px 14px; border-radius:8px; font-weight:800; font-size:0.85rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <button type="button" onclick="copyUPI(<?php echo htmlspecialchars(json_encode((string)$thPayAcc['id']), ENT_QUOTES, 'UTF-8'); ?>, this)" style="border:none; background:#E2E8F0; color:#0F172A; padding:7px 14px; border-radius:8px; font-weight:800; font-size:0.85rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
                     <i class="fas fa-copy"></i> Copy
                 </button>
             </div>
-
-            <!-- UPI ID 2: PhonePe -->
-            <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:8px;">
-                <div>
-                    <span style="font-size:0.75rem; color:#64748B; font-weight:600; display:block;">PhonePe / Axis UPI</span>
-                    <strong style="font-family:monospace; font-size:1rem; color:#0F172A;" id="upi-val-3">9590902742@axl</strong>
-                </div>
-                <button type="button" onclick="copyUPI('9590902742@axl', this)" style="border:none; background:#E2E8F0; color:#0F172A; padding:7px 14px; border-radius:8px; font-weight:800; font-size:0.85rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
-                    <i class="fas fa-copy"></i> Copy
-                </button>
+            <?php endforeach; ?>
+            <?php else: ?>
+            <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:12px; font-size:0.85rem; color:#92400E; margin-bottom:14px;">
+                Merchant UPI collection account is not configured yet. Please choose <strong>Pay on Visit</strong> below or configure UPI in Admin Payment Settings.
             </div>
-
-            <!-- UPI ID 3: Paytm -->
-            <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:8px;">
-                <div>
-                    <span style="font-size:0.75rem; color:#64748B; font-weight:600; display:block;">Paytm UPI</span>
-                    <strong style="font-family:monospace; font-size:1rem; color:#0F172A;" id="upi-val-4">9590902742@ptyes</strong>
-                </div>
-                <button type="button" onclick="copyUPI('9590902742@ptyes', this)" style="border:none; background:#E2E8F0; color:#0F172A; padding:7px 14px; border-radius:8px; font-weight:800; font-size:0.85rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
-                    <i class="fas fa-copy"></i> Copy
-                </button>
-            </div>
-
-            <!-- UPI ID 4: Amazon Pay -->
-            <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; gap:8px;">
-                <div>
-                    <span style="font-size:0.75rem; color:#64748B; font-weight:600; display:block;">Owner UPI (Amazon Pay)</span>
-                    <strong style="font-family:monospace; font-size:1rem; color:#0F172A;" id="upi-val-2">8088584421@apl</strong>
-                </div>
-                <button type="button" onclick="copyUPI('8088584421@apl', this)" style="border:none; background:#E2E8F0; color:#0F172A; padding:7px 14px; border-radius:8px; font-weight:800; font-size:0.85rem; cursor:pointer; display:flex; align-items:center; gap:6px;">
-                    <i class="fas fa-copy"></i> Copy
-                </button>
-            </div>
+            <?php endif; ?>
 
             <label style="font-size:0.85rem; font-weight:700; color:var(--clr-text-secondary); display:block; margin-bottom:6px;">UPI UTR / Reference No. (Optional)</label>
             <input type="text" placeholder="12-digit UTR number or sender UPI number" id="upi-input" oninput="checkInput()" style="background:white; border:1.5px solid #CBD5E1; width:100%; padding:12px; border-radius:10px; font-size:0.95rem; font-family:inherit;">
@@ -358,7 +338,7 @@ if (!$doctor) {
 
     function selectMethod(method) {
         selectedMethod = method;
-        
+
         // Reset all
         document.querySelectorAll('.pay-method-card').forEach(el => {
             el.classList.remove('selected');
@@ -370,7 +350,7 @@ if (!$doctor) {
         const box = document.getElementById('pm-' + method);
         if (box) {
             box.classList.add('selected');
-            
+
             if(method === 'upi') {
                 box.style.borderBottomLeftRadius = '0';
                 box.style.borderBottomRightRadius = '0';
@@ -416,11 +396,11 @@ if (!$doctor) {
 
     function processPayment() {
         if(document.getElementById('main-pay-btn').classList.contains('disabled')) return;
-        
+
         const overlay = document.getElementById('processing-overlay');
         const title = document.getElementById('proc-title');
         const sub = document.getElementById('proc-sub');
-        
+
         if (selectedMethod === 'cod') {
             title.innerText = 'Confirming Appointment...';
             sub.innerText = 'Booking registered with Cash and Delivery.';
@@ -428,7 +408,7 @@ if (!$doctor) {
             title.innerText = 'Verifying UPI Payment...';
             sub.innerText = 'Confirming transaction with Doctor Assist.';
         }
-        
+
         overlay.classList.add('active');
 
         setTimeout(() => {

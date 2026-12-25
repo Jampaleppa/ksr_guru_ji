@@ -3,6 +3,10 @@
    Loaded by every page in /delivery
    ============================================================ */
 
+function dpCsrfToken() {
+  return document.querySelector('meta[name="csrf-token"]')?.content || "";
+}
+
 const dpApi = {
   async get(action, query = {}) {
     const u = new URLSearchParams(query);
@@ -15,10 +19,18 @@ const dpApi = {
     return r.json();
   },
   async post(action, data = {}) {
+    const token = dpCsrfToken();
+    const payload = new URLSearchParams(data);
+    if (token && !payload.has("csrf_token")) {
+      payload.set("csrf_token", token);
+    }
     const r = await fetch("api.php?action=" + action, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(data),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...(token ? { "X-CSRF-Token": token } : {}),
+      },
+      body: payload,
     });
     if (r.status === 401) {
       location.href = "login.php?redirect=" + encodeURIComponent(currentPage());

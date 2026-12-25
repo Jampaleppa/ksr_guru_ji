@@ -1540,27 +1540,35 @@ if (!function_exists('_bootstrapSQLiteSchema')) {
         $pdo->prepare("UPDATE doctors SET user_id = ?, phone = '6362079192' WHERE doctor_name LIKE '%D C Rathod%'")
             ->execute([$dcUserId]);
 
-        // Seed default payment methods & gateway settings
+        // Seed default payment methods & gateway settings (controlled via env / admin settings; no personal banking defaults)
         try {
             $pdo->exec("INSERT OR IGNORE INTO payment_methods (id, code, label, description, icon, is_enabled, display_order) VALUES
                 (1, 'upi', 'UPI / QR Code', 'Pay instantly via Google Pay, PhonePe, Paytm, or BHIM', 'fa-qrcode', 1, 10),
                 (2, 'cod', 'Cash on Delivery', 'Pay with cash or UPI upon delivery', 'fa-money-bill-wave', 1, 20),
-                (3, 'bank_transfer', 'Bank Transfer (NEFT/IMPS)', 'Transfer directly to our SBI current account', 'fa-university', 1, 30)");
+                (3, 'bank_transfer', 'Bank Transfer (NEFT/IMPS)', 'Transfer directly to our verified merchant bank account', 'fa-university', 1, 30)");
 
-            $pdo->exec("INSERT OR IGNORE INTO payment_gateway_settings (gateway_code, setting_key, setting_value, is_secret) VALUES
-                ('upi', 'vpa', 'jyampallepparathod-1@oksbi', 0),
-                ('upi', 'upi_id', 'jyampallepparathod-1@oksbi', 0),
-                ('upi', 'merchant_name', 'mr.JAMPALEPPA KRUSHNAPPA RATHOD', 0),
-                ('upi', 'display_name', 'KSR GURU JI PAY', 0),
-                ('upi', 'qr_image_path', '/images/ksr_upi_qr.png', 0),
-                ('upi', 'mcc', '5411', 0),
-                ('bank_transfer', 'bank_name', 'State Bank of India', 0),
-                ('bank_transfer', 'account_number', '00000033196470488', 0),
-                ('bank_transfer', 'ifsc', 'SBIN0011275', 0),
-                ('bank_transfer', 'account_name', 'mr.JAMPALEPPA KRUSHNAPPA RATHOD', 0),
-                ('bank_transfer', 'account_holder', 'mr.JAMPALEPPA KRUSHNAPPA RATHOD', 0),
-                ('bank_transfer', 'account_type', 'Savings', 0),
-                ('bank_transfer', 'branch', 'Main Branch', 0)");
+            $seedSettings = [
+                ['upi', 'vpa', trim((string)(getenv('KSR_UPI_ID') ?: 'PLACEHOLDER')), 0],
+                ['upi', 'upi_id', trim((string)(getenv('KSR_UPI_ID') ?: 'PLACEHOLDER')), 0],
+                ['upi', 'merchant_name', trim((string)(getenv('KSR_UPI_MERCHANT_NAME') ?: 'KSR GURU JI')), 0],
+                ['upi', 'display_name', trim((string)(getenv('KSR_UPI_DISPLAY_NAME') ?: 'KSR GURU JI PAY')), 0],
+                ['upi', 'qr_image_path', trim((string)(getenv('KSR_UPI_QR_IMAGE_PATH') ?: '')), 0],
+                ['upi', 'mcc', trim((string)(getenv('KSR_UPI_MCC') ?: '5411')), 0],
+                ['bank_transfer', 'bank_name', trim((string)(getenv('KSR_BANK_NAME') ?: 'Merchant Bank (Pending Setup)')), 0],
+                ['bank_transfer', 'account_number', trim((string)(getenv('KSR_BANK_ACCOUNT_NUMBER') ?: 'PLACEHOLDER')), 0],
+                ['bank_transfer', 'ifsc', trim((string)(getenv('KSR_BANK_IFSC') ?: 'PLACEHOLDER')), 0],
+                ['bank_transfer', 'account_name', trim((string)(getenv('KSR_BANK_ACCOUNT_HOLDER') ?: 'PLACEHOLDER')), 0],
+                ['bank_transfer', 'account_holder', trim((string)(getenv('KSR_BANK_ACCOUNT_HOLDER') ?: 'PLACEHOLDER')), 0],
+                ['bank_transfer', 'account_type', trim((string)(getenv('KSR_BANK_ACCOUNT_TYPE') ?: 'Current')), 0],
+                ['bank_transfer', 'branch', trim((string)(getenv('KSR_BANK_BRANCH') ?: '')), 0],
+            ];
+            $gsStmt = $pdo->prepare(
+                "INSERT OR IGNORE INTO payment_gateway_settings (gateway_code, setting_key, setting_value, is_secret)
+                 VALUES (?, ?, ?, ?)"
+            );
+            foreach ($seedSettings as $row) {
+                $gsStmt->execute($row);
+            }
         } catch (Throwable $e) {
         }
 

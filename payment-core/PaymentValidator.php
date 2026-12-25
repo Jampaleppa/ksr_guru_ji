@@ -11,7 +11,7 @@ namespace KsrPay;
  */
 class PaymentValidator
 {
-    private const ALLOWED_METHODS = ['upi', 'cod', 'bank_transfer', 'card'];
+    private const ALLOWED_METHODS = ['upi', 'cod', 'bank_transfer', 'card', 'razorpay', 'netbanking'];
 
     /**
      * Validate that the submitted amount matches the order amount exactly (paise).

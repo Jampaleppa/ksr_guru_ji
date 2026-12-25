@@ -5,6 +5,7 @@
 // placeholder agent names — only the registered agents.
 // ============================================================
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/../payment-core/SecurityManager.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -29,25 +30,49 @@ if ($ref !== '') {
         $guestOrders = $_SESSION['ksr_guest_orders'] ?? [];
         $orderId = (int)$order['id'];
 
+        $trackingSecret = '';
+        foreach (['KSR_STATUS_TOKEN_SECRET', 'APP_SECRET', 'KSR_HMAC_SECRET', 'RAZORPAY_KEY_SECRET', 'KSR_INTERNAL_API_KEY'] as $envKey) {
+            $envVal = getenv($envKey);
+            if ($envVal !== false && trim($envVal) !== '') {
+                $trackingSecret = trim($envVal);
+                break;
+            }
+        }
+        if ($trackingSecret === '') {
+            $trackingSecret = hash_hmac('sha256', (string) (realpath(__DIR__ . '/..') ?: __DIR__), 'ksr-delivery-tracking-hmac-v1');
+        }
+
         if ($curUser !== null && (int)$order['user_id'] === (int)$curUser) {
             $isAuthorized = true;
+            $_SESSION['verified_tracking_' . $orderId] = true;
         } elseif (in_array($orderId, array_map('intval', (array)$guestOrders), true)) {
             $isAuthorized = true;
-        } elseif (!empty($_SESSION['admin_logged_in']) || !empty($_SESSION['delivery_logged_in'])) {
+            $_SESSION['verified_tracking_' . $orderId] = true;
+        } elseif (!empty($_SESSION['admin_logged_in']) || !empty($_SESSION['admin_auth_id']) || !empty($_SESSION['delivery_logged_in']) || !empty($_SESSION['delivery_boy_id'])) {
             $isAuthorized = true;
+            $_SESSION['verified_tracking_' . $orderId] = true;
         } elseif (!empty($_SESSION['verified_tracking_' . $orderId])) {
             $isAuthorized = true;
-        } elseif ($token !== '' && hash_equals(hash_hmac('sha256', (string)$order['order_number'], (string)getenv('DB_PASS')), $token)) {
+        } elseif ($token !== '' && (
+            hash_equals(hash_hmac('sha256', (string)$order['order_number'], $trackingSecret), $token)
+            || \KsrPay\SecurityManager::validateStatusToken($token, (string)$order['order_number'], $orderId)
+        )) {
             $isAuthorized = true;
             $_SESSION['verified_tracking_' . $orderId] = true;
         } elseif ($verifyPhone !== '') {
-            $cleanVerify = preg_replace('/\D/', '', $verifyPhone);
-            $cleanOrderPhone = preg_replace('/\D/', '', (string)$order['phone']);
-            if (strlen($cleanVerify) >= 4 && (str_ends_with($cleanOrderPhone, $cleanVerify) || $cleanOrderPhone === $cleanVerify)) {
-                $isAuthorized = true;
-                $_SESSION['verified_tracking_' . $orderId] = true;
+            $secTracker = new \KsrPay\SecurityManager();
+            $rlKey = 'track_phone_' . md5($orderId . '|' . ($_SERVER['REMOTE_ADDR'] ?? '0'));
+            if (!$secTracker->rateLimitCheck($rlKey, 5, 900)) {
+                $phoneError = 'Too many verification attempts. Please wait 15 minutes and try again.';
             } else {
-                $phoneError = 'The phone number entered did not match this order. Please try again.';
+                $cleanVerify = preg_replace('/\D/', '', $verifyPhone);
+                $cleanOrderPhone = preg_replace('/\D/', '', (string)$order['phone']);
+                if (strlen($cleanVerify) >= 6 && $cleanOrderPhone !== '' && (str_ends_with($cleanOrderPhone, $cleanVerify) || $cleanOrderPhone === $cleanVerify)) {
+                    $isAuthorized = true;
+                    $_SESSION['verified_tracking_' . $orderId] = true;
+                } else {
+                    $phoneError = 'The phone number entered did not match this order (enter at least the last 6 digits).';
+                }
             }
         }
 

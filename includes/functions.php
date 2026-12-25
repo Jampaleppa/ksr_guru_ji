@@ -3,7 +3,12 @@
 // functions.php - Core Helper Functions for KSR GURU JI
 // ============================================================
 
-require_once 'includes/db.php';
+require_once __DIR__ . '/../session.php';
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/inventory.php';
+require_once __DIR__ . '/market_prices.php';
+require_once __DIR__ . '/coupons.php';
+require_once __DIR__ . '/cart_service.php';
 
 // ============================================================
 // PRODUCT FUNCTIONS
@@ -18,7 +23,7 @@ function getProducts($category = '', $search = '')
     $sql = "SELECT p.*, c.name as category_name 
             FROM products p 
             LEFT JOIN categories c ON p.category_id = c.id 
-            WHERE 1=1";
+            WHERE p.status = 1";
     $params = [];
 
     if (!empty($category)) {
@@ -53,7 +58,7 @@ function getProductById(int $id)
     $stmt = $pdo->prepare("SELECT p.*, c.name as category_name, c.slug as category_slug 
                            FROM products p 
                            LEFT JOIN categories c ON p.category_id = c.id 
-                           WHERE p.id = ?");
+                           WHERE p.id = ? AND p.status = 1");
     $stmt->execute([$id]);
     return $stmt->fetch();
 }
@@ -205,12 +210,8 @@ function hasTableColumn(PDO $pdo, string $table, string $column): bool
 function updateProductStock(int $productId, int $quantity)
 {
     $pdo = getDBConnection();
-    // Check if stock column exists in products table
-    if (!hasTableColumn($pdo, 'products', 'stock')) {
-        return true;
-    }
-    $stmt = $pdo->prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?");
-    return $stmt->execute([$quantity, $productId, $quantity]);
+    $res = ksrAdjustProductStock($pdo, $productId, -abs($quantity), 'order', 'updateProductStock');
+    return !empty($res['success']);
 }
 
 /**
@@ -223,14 +224,9 @@ function updateProductStock(int $productId, int $quantity)
 function isProductInStock(int $productId, int $quantity = 1)
 {
     $pdo = getDBConnection();
-    // Check if stock column exists in products table
-    if (!hasTableColumn($pdo, 'products', 'stock')) {
-        return true;
-    }
-    $stmt = $pdo->prepare("SELECT stock FROM products WHERE id = ?");
-    $stmt->execute([$productId]);
-    $stock = $stmt->fetchColumn();
-    return $stock !== false && $stock >= $quantity;
+    ksrEnsureSessionStarted();
+    $avail = ksrCheckProductAvailability($pdo, $productId, $quantity, session_id());
+    return !empty($avail['available']);
 }
 
 // ============================================================
@@ -340,40 +336,19 @@ function getCartTotal()
  */
 function addToCart($productId, int $quantity = 1, ?string $variant = null, $customPrice = null)
 {
-    if (!isset($_SESSION['cart'])) {
-        $_SESSION['cart'] = [];
+    ksrEnsureSessionStarted();
+    try {
+        $res = ksrCartAddItem(getDBConnection(), [
+            'id'      => $productId,
+            'qty'     => $quantity,
+            'variant' => $variant,
+            'price'   => $customPrice,
+        ]);
+        return !empty($res['success']);
+    } catch (Throwable $e) {
+        error_log('includes/functions.php addToCart error: ' . $e->getMessage());
+        return false;
     }
-
-    $product = getProductById($productId);
-    if (!$product) return false;
-
-    // Build unique ID for variant
-    $cartItemId = $productId;
-    if ($variant) {
-        $cartItemId .= ':' . md5($variant);
-    }
-
-    // Check if item already exists
-    foreach ($_SESSION['cart'] as &$item) {
-        if ($item['id'] == $cartItemId) {
-            $item['qty'] += $quantity;
-            return true;
-        }
-    }
-
-    // Add new item
-    $_SESSION['cart'][] = [
-        'id' => $cartItemId,
-        'product_id' => $productId,
-        'name' => $product['name'] . ($variant ? ' (' . $variant . ')' : ''),
-        'kn' => $product['kn_name'] ?? '',
-        'price' => $customPrice ?? $product['price'],
-        'qty' => $quantity,
-        'image' => $product['image_url'] ?? '',
-        'variant' => $variant
-    ];
-
-    return true;
 }
 
 /**
@@ -385,18 +360,14 @@ function addToCart($productId, int $quantity = 1, ?string $variant = null, $cust
  */
 function updateCartItem(string $itemId, int $quantity)
 {
-    if (!isset($_SESSION['cart'])) return false;
-
-    foreach ($_SESSION['cart'] as &$item) {
-        if ($item['id'] == $itemId) {
-            if ($quantity <= 0) {
-                return removeFromCart($itemId);
-            }
-            $item['qty'] = $quantity;
-            return true;
-        }
+    ksrEnsureSessionStarted();
+    try {
+        $res = ksrCartUpdateItem(getDBConnection(), $quantity <= 0 ? 'remove' : 'update', $itemId, $quantity);
+        return !empty($res['success']);
+    } catch (Throwable $e) {
+        error_log('includes/functions.php updateCartItem error: ' . $e->getMessage());
+        return false;
     }
-    return false;
 }
 
 /**
@@ -407,10 +378,14 @@ function updateCartItem(string $itemId, int $quantity)
  */
 function removeFromCart(string $itemId)
 {
-    if (!isset($_SESSION['cart'])) return false;
-    $_SESSION['cart'] = array_filter($_SESSION['cart'], fn($item) => $item['id'] != $itemId);
-    $_SESSION['cart'] = array_values($_SESSION['cart']);
-    return true;
+    ksrEnsureSessionStarted();
+    try {
+        $res = ksrCartUpdateItem(getDBConnection(), 'remove', $itemId, 0);
+        return !empty($res['success']);
+    } catch (Throwable $e) {
+        error_log('includes/functions.php removeFromCart error: ' . $e->getMessage());
+        return false;
+    }
 }
 
 /**
@@ -418,8 +393,14 @@ function removeFromCart(string $itemId)
  */
 function clearCart()
 {
-    $_SESSION['cart'] = [];
-    return true;
+    ksrEnsureSessionStarted();
+    try {
+        $res = ksrCartUpdateItem(getDBConnection(), 'clear', '', 0);
+        return !empty($res['success']);
+    } catch (Throwable $e) {
+        $_SESSION['cart'] = [];
+        return true;
+    }
 }
 
 // ============================================================

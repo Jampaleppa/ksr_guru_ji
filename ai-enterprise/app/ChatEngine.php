@@ -811,10 +811,27 @@ class ChatEngine
             return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['Payment / UPI help', 'Delivery charges & time', 'Return / Refund policy']];
         }
 
+        $merchantUpiPhrase = 'the merchant UPI ID shown at checkout';
+        $merchantUpiInline = 'Merchant UPI';
+        try {
+            $upiCfgFile = dirname(__DIR__, 2) . '/payment-methods/upi/config.php';
+            if (is_file($upiCfgFile)) {
+                require_once $upiCfgFile;
+                if (function_exists('getUpiConfig') && function_exists('getDBConnection')) {
+                    $upiCfg = getUpiConfig(getDBConnection());
+                    if (!empty($upiCfg['is_configured']) && !empty($upiCfg['upi_id'])) {
+                        $merchantUpiPhrase = '`' . $upiCfg['upi_id'] . '`';
+                        $merchantUpiInline = $upiCfg['upi_id'];
+                    }
+                }
+            }
+        } catch (\Throwable $ignore) {
+        }
+
         if (preg_match('/(upi|qr|pay|payment|utr|cod|cash|bank|razorpay|gpay|phonepe|paytm)/i', $msgLower)) {
             $content = $language === 'kn'
-                ? "💳 **KSR GURU JI ಪಾವತಿ ವಿಧಾನಗಳು:**\n- **UPI & QR ಕೋಡ್ (0% ಶುಲ್ಕ):** GPay, PhonePe, Paytm, BHIM ಮೂಲಕ `jyampallepparathod-1@oksbi` ಗೆ ಪಾವತಿಸಿ ಮತ್ತು 12-ಅಂಕಿಯ UTR ನಮೂದಿಸಿ.\n- **Cash on Delivery (COD):** ₹10,000 ವರೆಗಿನ ಆರ್ಡರ್‌ಗಳಿಗೆ ಲಭ್ಯ. ಡೆಲಿವರಿ ಸಮಯದಲ್ಲಿ ನಗದು ಅಥವಾ QR ಮೂಲಕ ಪಾವತಿಸಬಹುದು.\n- **SBI ಬ್ಯಾಂಕ್ ವರ್ಗಾವಣೆ:** NEFT/IMPS ಲಭ್ಯ.\n\nಪಾವತಿ ಸಿಲುಕಿಕೊಂಡಿದ್ದರೆ **Payment Support** (`/payment/support.php`) ಅಥವಾ WhatsApp **+91-8088584421** ಸಂಪರ್ಕಿಸಿ."
-                : "💳 **Payment Methods & Help at KSR GURU JI:**\n- **UPI / QR Code (0% fee):** Pay via Google Pay, PhonePe, Paytm, or BHIM to `jyampallepparathod-1@oksbi` or scan our Merchant QR, then enter your 12-digit UTR.\n- **Cash on Delivery (COD):** Available for orders up to ₹10,000 (you can also pay via Cash or Delivery Boy's QR/UPI at doorstep!).\n- **Bank Transfer (SBI):** NEFT/IMPS supported with instant reference submission.\n- **Stuck Payment?** Visit `/payment/support.php` or message us on WhatsApp **+91-8088584421** with your Order ID & UTR.";
+                ? "💳 **KSR GURU JI ಪಾವತಿ ವಿಧಾನಗಳು:**\n- **UPI & QR ಕೋಡ್ (0% ಶುಲ್ಕ):** GPay, PhonePe, Paytm, BHIM ಮೂಲಕ {$merchantUpiPhrase} ಗೆ ಪಾವತಿಸಿ ಮತ್ತು 12-ಅಂಕಿಯ UTR ನಮೂದಿಸಿ.\n- **Cash on Delivery (COD):** ₹10,000 ವರೆಗಿನ ಆರ್ಡರ್‌ಗಳಿಗೆ ಲಭ್ಯ. ಡೆಲಿವರಿ ಸಮಯದಲ್ಲಿ ನಗದು ಅಥವಾ QR ಮೂಲಕ ಪಾವತಿಸಬಹುದು.\n- **ಬ್ಯಾಂಕ್ ವರ್ಗಾವಣೆ (NEFT/IMPS):** ಚೆಕ್‌ಔಟ್ ಪುಟದಲ್ಲಿ ಪರಿಶೀಲಿಸಿದ ಮರ್ಚೆಂಟ್ ಬ್ಯಾಂಕ್ ವಿವರಗಳು ಲಭ್ಯ.\n\nಪಾವತಿ ಸಿಲುಕಿಕೊಂಡಿದ್ದರೆ **Payment Support** (`/payment/support.php`) ಅಥವಾ WhatsApp **+91-8088584421** ಸಂಪರ್ಕಿಸಿ."
+                : "💳 **Payment Methods & Help at KSR GURU JI:**\n- **UPI / QR Code (0% fee):** Pay via Google Pay, PhonePe, Paytm, or BHIM using {$merchantUpiPhrase} or scan our Merchant QR at checkout, then enter your 12-digit UTR.\n- **Cash on Delivery (COD):** Available for orders up to ₹10,000 (you can also pay via Cash or Delivery Boy's QR/UPI at doorstep!).\n- **Bank Transfer (NEFT/IMPS):** Verified merchant bank details displayed during checkout with instant reference submission.\n- **Stuck Payment?** Visit `/payment/support.php` or message us on WhatsApp **+91-8088584421** with your Order ID & UTR.";
             return ['content' => $content, 'model' => 'ksr-support-kb', 'provider' => 'ksr-support', 'confidence' => 0.94, 'suggestions' => ['How to submit UTR?', 'Request a refund', 'Track my order']];
         }
 
@@ -850,7 +867,7 @@ class ChatEngine
         if ($language === 'kn') {
             $content = "🙏 **{$catLabel} ಸಹಾಯ ಕೇಂದ್ರ**\n\nನಾನು ನಿಮಗೆ ಇವುಗಳಲ್ಲಿ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ:\n- 📦 **ಆರ್ಡರ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ:** ನಿಮ್ಮ ಆರ್ಡರ್ ಸಂಖ್ಯೆ (ಉದಾ: `KSR-2026-0001`) ಟೈಪ್ ಮಾಡಿ\n- 🛒 **ಉತ್ಪನ್ನ ಬೆಲೆ ತಿಳಿಯಿರಿ:** ಯಾವುದೇ ವಸ್ತುವಿನ ಹೆಸರು (ಉದಾ: `Tomato`, `Milk`, `Rice`) ಕೇಳಿ\n- 💳 **ಪಾವತಿ ಸಹಾಯ:** UPI, QR, ಬ್ಯಾಂಕ್ ಅಥವಾ COD ವಿವರಗಳು\n- 🔄 **ರಿಟರ್ನ್ / ರೀಫಂಡ್:** `/payment/support.php` ಅಥವಾ WhatsApp **+91-8088584421**\n\nದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಇನ್ನಷ್ಟು ವಿವರವಾಗಿ ತಿಳಿಸಿ!";
         } else {
-            $content = "🙏 **KSR GURU JI Customer Support & AI**\n\nI can help you right away with:\n- 📦 **Order Status:** Paste your Order ID (e.g., `KSR-2026-0001`) to check status\n- 🛒 **Product & Price Check:** Ask for any product (e.g., *\"price of tomato\"*, *\"milk\"*, *\"rice\"*)\n- 💳 **Payments & UTR Help:** UPI (`jyampallepparathod-1@oksbi`), QR Code, Bank Transfer, or COD\n- 🚚 **Delivery & Returns:** 45-min delivery, free above ₹500 (₹15 below), easy refunds\n- 📞 **Direct Human Support:** WhatsApp **+91-8088584421** / **+91-8762474406**\n\nTell me what you need help with!";
+            $content = "🙏 **KSR GURU JI Customer Support & AI**\n\nI can help you right away with:\n- 📦 **Order Status:** Paste your Order ID (e.g., `KSR-2026-0001`) to check status\n- 🛒 **Product & Price Check:** Ask for any product (e.g., *\"price of tomato\"*, *\"milk\"*, *\"rice\"*)\n- 💳 **Payments & UTR Help:** UPI ({$merchantUpiInline}), QR Code, Bank Transfer, or COD\n- 🚚 **Delivery & Returns:** 45-min delivery, free above ₹500 (₹15 below), easy refunds\n- 📞 **Direct Human Support:** WhatsApp **+91-8088584421** / **+91-8762474406**\n\nTell me what you need help with!";
         }
 
         return [
@@ -871,7 +888,7 @@ class ChatEngine
         $base .= "Store facts you know accurately:\n";
         $base .= "- Store Name: KSR GURU JI (ನಮ್ಮ ಅಂಗಡಿ) | Support Phone/WhatsApp: +91-8088584421 (JK) & +91-8762474406.\n";
         $base .= "- Delivery: 45-minute express local delivery; ₹15 delivery fee (FREE on orders above ₹500). Parcel-to-Door local service is ₹50 fixed COD (/categories/parcels.php).\n";
-        $base .= "- Payments: Cash on Delivery (up to ₹10,000), Direct UPI (jyampallepparathod-1@oksbi) & Merchant QR Code (0% fee, submit 12-digit UTR), SBI Bank Transfer (NEFT/IMPS), and Razorpay.\n";
+        $base .= "- Payments: Cash on Delivery (up to ₹10,000), Verified Merchant UPI & Merchant QR Code (0% fee, submit 12-digit UTR), Merchant Bank Transfer (NEFT/IMPS), and Razorpay.\n";
         $base .= "- Tracking & Invoices: Customers can track orders at /track-order.php or /orders.php, and receive WhatsApp confirmation + invoice copy from the delivery partner upon acceptance.\n";
         $base .= "- Other Services: 27+ grocery & household categories, Suggestion Box (/suggestion-box.php) for requesting missing products, and Doctor Assist Telehealth (/WhatsApp/telehealth/index.php).\n";
         $base .= "- Returns & Refunds: Easy replacement/refund for damaged or wrong items via /payment/history.php or /payment/support.php within 3–5 business days.\n";

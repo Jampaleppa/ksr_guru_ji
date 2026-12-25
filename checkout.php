@@ -3,21 +3,18 @@
 // checkout.php - Unified Checkout (Backend + Frontend)
 // ============================================================
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/includes/coupons.php';
 require_once __DIR__ . '/includes/inventory.php';
+require_once __DIR__ . '/includes/cart_service.php';
 // IdempotencyManager must be loaded at file-top so the class is always
 // resolvable by static-analysis tools (Intelephense, PHP language server)
 // and by payment flows.
 require_once __DIR__ . '/payment-core/IdempotencyManager.php';
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
+ksrEnsureSessionStarted();
+ksrCsrfToken();
 
 /**
  * Ensure order_idempotency_keys table exists for duplicate create_order protection.
@@ -498,6 +495,142 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
         }
     }
 
+    if ($_POST['action'] === 'reconcile_unavailable') {
+        header('Content-Type: application/json');
+        if (empty($_POST['csrf_token']) || empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], (string)$_POST['csrf_token'])) {
+            http_response_code(419);
+            echo json_encode(['success' => false, 'error' => 'Invalid or expired security token.']);
+            exit;
+        }
+        $removeIdsRaw = json_decode((string)($_POST['remove_ids'] ?? '[]'), true);
+        $quantityUpdatesRaw = json_decode((string)($_POST['quantity_updates'] ?? '[]'), true);
+        $priceUpdatesRaw = json_decode((string)($_POST['price_updates'] ?? '[]'), true);
+
+        $removeIds = is_array($removeIdsRaw) ? array_fill_keys(array_map('strval', $removeIdsRaw), true) : [];
+        $qtyMap = [];
+        if (is_array($quantityUpdatesRaw)) {
+            foreach ($quantityUpdatesRaw as $adjustment) {
+                if (is_array($adjustment) && isset($adjustment['id'])) {
+                    $newQty = filter_var($adjustment['qty'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 999]]);
+                    if ($newQty !== false) {
+                        $qtyMap[(string)$adjustment['id']] = (int)$newQty;
+                    }
+                }
+            }
+        }
+        $priceMap = [];
+        if (is_array($priceUpdatesRaw)) {
+            foreach ($priceUpdatesRaw as $pUpdate) {
+                if (is_array($pUpdate) && isset($pUpdate['id']) && is_numeric($pUpdate['price'] ?? null)) {
+                    $np = round((float)$pUpdate['price'], 2);
+                    if ($np > 0) {
+                        $priceMap[(string)$pUpdate['id']] = $np;
+                    }
+                }
+            }
+        }
+
+        $pdoReconcile = getDBConnection();
+        $sidReconcile = session_id();
+        foreach ($_SESSION['cart'] ?? [] as &$sessionLine) {
+            if (!is_array($sessionLine)) {
+                $sessionLine = null;
+                continue;
+            }
+            $lineId = (string)($sessionLine['id'] ?? '');
+            $pidRaw = (string)($sessionLine['product_id'] ?? '');
+            $baseId = explode(':', $lineId)[0];
+
+            // Prune explicitly requested unavailable items (canonical, produce, or category-local)
+            if (($lineId !== '' && isset($removeIds[$lineId])) || ($lineId === '' && $pidRaw !== '' && isset($removeIds[$pidRaw]))) {
+                $sessionLine = null;
+                continue;
+            }
+
+            // Apply accepted quantity/price adjustments BEFORE availability re-check
+            if ($lineId !== '' && isset($qtyMap[$lineId])) {
+                $sessionLine['qty'] = $qtyMap[$lineId];
+            }
+            if ($lineId !== '' && isset($priceMap[$lineId])) {
+                $sessionLine['price'] = $priceMap[$lineId];
+            }
+
+            $store = strtolower(trim((string)($sessionLine['store'] ?? '')));
+            $isCanonicalProduct = ($store === '' || $store === 'session')
+                && ctype_digit($baseId)
+                && ctype_digit($pidRaw);
+
+            if ($isCanonicalProduct) {
+                $pidInt = (int)$pidRaw;
+                $selSql = ksrGetProductsSelectSql($pdoReconcile);
+                $check = $pdoReconcile->prepare($selSql . ' WHERE id = ? LIMIT 1');
+                $check->execute([$pidInt]);
+                $latest = $check->fetch(PDO::FETCH_ASSOC);
+                if (!$latest || (int)($latest['status'] ?? 0) !== 1) {
+                    $sessionLine = null;
+                    continue;
+                }
+                $avail = ksrCheckProductAvailability($pdoReconcile, $pidInt, (int)($sessionLine['qty'] ?? 1), $sidReconcile);
+                if (!$avail['available']) {
+                    if (($avail['available_stock'] ?? 0) > 0 && (int)($sessionLine['qty'] ?? 1) > (int)$avail['available_stock']) {
+                        $sessionLine['qty'] = (int)$avail['available_stock'];
+                    } else {
+                        $sessionLine = null;
+                        continue;
+                    }
+                }
+                $sessionLine['price'] = ksrEffectiveProductPrice($latest);
+            } elseif (str_starts_with($baseId, 'veg_')) {
+                $vegId = (int)substr($baseId, 4);
+                if ($vegId > 0) {
+                    try {
+                        $vStmt = $pdoReconcile->prepare('SELECT is_available, is_active FROM daily_market_prices WHERE id = ? LIMIT 1');
+                        $vStmt->execute([$vegId]);
+                        $vRow = $vStmt->fetch(PDO::FETCH_ASSOC);
+                        if ($vRow && ((int)($vRow['is_available'] ?? 1) === 0 || (int)($vRow['is_active'] ?? 1) === 0)) {
+                            $sessionLine = null;
+                            continue;
+                        }
+                    } catch (Throwable $ignore) {
+                    }
+                }
+            }
+            // Category-local items not in $removeIds are kept intact with updated qty/price.
+        }
+        unset($sessionLine);
+
+        $_SESSION['cart'] = ksrNormalizeSessionCartLines(array_values(array_filter(
+            $_SESSION['cart'] ?? [],
+            static fn($line) => is_array($line)
+        )));
+        if ($sidReconcile !== '') {
+            try {
+                ksrReleaseSessionReservations($pdoReconcile, $sidReconcile);
+                $reservedTotals = [];
+                foreach ($_SESSION['cart'] as $sLine) {
+                    $pRaw = $sLine['product_id'] ?? null;
+                    $sStore = strtolower(trim((string)($sLine['store'] ?? '')));
+                    if (($sStore === '' || $sStore === 'session') && $pRaw !== null && ctype_digit((string)$pRaw)) {
+                        $pInt = (int)$pRaw;
+                        $reservedTotals[$pInt] = ($reservedTotals[$pInt] ?? 0) + (int)($sLine['qty'] ?? 1);
+                    }
+                }
+                foreach ($reservedTotals as $pInt => $qtySum) {
+                    ksrReserveProductStock($pdoReconcile, $pInt, min(999, $qtySum), $sidReconcile, 600);
+                }
+            } catch (Throwable $ignore) {
+            }
+        }
+
+        $_SESSION['checkout_cart_submitted'] = false;
+        $_SESSION['checkout_cart_hash'] = null;
+        ksrCartPersistIfLoggedIn($pdoReconcile);
+        $reconciledState = ksrCartGetState($pdoReconcile);
+        unset($reconciledState['http_status']);
+        echo json_encode($reconciledState, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     if ($_POST['action'] === 'create_order') {
         header('Content-Type: application/json');
 
@@ -578,15 +711,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
             exit;
         }
 
-        // SECURITY: Reject orders that contain products not found in the active database.
+        // SECURITY + UX: identify each unavailability individually instead of
+        // rejecting the whole cart with a generic message. Available products
+        // stay in the cart; the customer removes/updates only affected items.
         if (!$priced['validated']) {
             error_log(
-                "create_order BLOCKED: {$priced['unmatched']} cart item(s) could not be matched to active products. " .
-                    "Possible tampering. User: " . ($_SESSION['user_id'] ?? 'guest')
+                "create_order PARTIAL: {$priced['unmatched']} cart item(s) could not be matched. " .
+                    "User: " . ($_SESSION['user_id'] ?? 'guest')
             );
-            echo json_encode(['success' => false, 'errors' => [
-                'One or more items in your cart are no longer available. Please refresh your cart and try again.'
-            ]]);
+            http_response_code(409); // Conflict — actionable, item-level detail
+            echo json_encode([
+                'success'           => false,
+                'error_type'        => 'unavailable_items',
+                'errors'            => array_map(
+                    static fn(array $u): string => $u['name'] . ': ' . $u['reason'],
+                    $priced['unavailable_items']
+                ),
+                'unavailable_items' => $priced['unavailable_items'],
+                'available_items'   => $priced['line_items'],
+                'message'           => 'Some items in your cart need attention. Your other items are safe.',
+            ]);
             exit;
         }
 
@@ -597,9 +741,40 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
         }
 
         $payment_method = strtolower(trim((string)$payment_method));
-        $allowedMethods = ['cod', 'upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay', 'bank_transfer'];
+        $allowedMethods = ['cod', 'upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay', 'bank_transfer', 'razorpay', 'card', 'netbanking'];
         if (!in_array($payment_method, $allowedMethods, true)) {
             $payment_method = 'upi';
+        }
+
+        // ---- Real-time server-side payment method condition enforcement ----
+        require_once __DIR__ . '/payment-core/AmountCalculator.php';
+        require_once __DIR__ . '/payment-core/PaymentMethodEvaluator.php';
+        $evalMethodCode = in_array($payment_method, ['qr', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay'], true)
+            ? 'upi'
+            : $payment_method;
+        try {
+            $pmEvaluator = new \KsrPay\PaymentMethodEvaluator($pdo);
+            $pmEval = $pmEvaluator->evaluateOne($evalMethodCode, [
+                'amount'         => $total,
+                'currency'       => 'INR',
+                'user_id'        => (int)($userId ?? 0),
+                'is_guest'       => ($userId === null || (int)$userId <= 0),
+                'pincode'        => $pincode,
+                'service_type'   => 'grocery',
+                'shipping_state' => 'standard',
+            ]);
+            if (empty($pmEval['available'])) {
+                echo json_encode([
+                    'success'     => false,
+                    'reason_code' => $pmEval['reason_code'] ?? 'UNAVAILABLE',
+                    'errors'      => [
+                        (string)($pmEval['reason'] ?: 'Selected payment method is currently unavailable. Please choose another method.')
+                    ],
+                ]);
+                exit;
+            }
+        } catch (Throwable $evalEx) {
+            error_log('checkout create_order PaymentMethodEvaluator: ' . $evalEx->getMessage());
         }
 
         // ---- Idempotency check (after input validation & normalization) ----
@@ -607,7 +782,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
         if ($idempotencyKey === '') {
             // 2-minute dedup window for accidental double clicks when no client key was sent
             $idempotencyKey = hash('sha256', json_encode([
-                session_id(), $phone, $address, $payment_method, $appliedCouponCode, $total, $cartItems, floor(time() / 120)
+                session_id(),
+                $phone,
+                $address,
+                $payment_method,
+                $appliedCouponCode,
+                $total,
+                $cartItems,
+                floor(time() / 120)
             ]));
         }
         $cachedOrderResponse = ksrCheckOrderIdempotency($pdo, $idempotencyKey);
@@ -615,6 +797,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
             echo json_encode($cachedOrderResponse);
             exit;
         }
+
+
 
         // ---- Server-side COD per-order & per-customer daily limit ---------
         if ($payment_method === 'cod') {
@@ -742,6 +926,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
 
             // ---- Phase 5: Stock enforcement (transactional) ----
             // Lock each product row, verify sufficient stock (accounting for other sessions' holds), then decrement.
+            $isSqlite = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite');
             ksrPurgeExpiredReservations($pdo);
             $currentSid = session_id();
             $isMysql = ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite');
@@ -755,14 +940,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                     $vegId = (int)substr($cleanLineId, 4);
                     if ($vegId > 0) {
                         try {
-                            $stkVeg = $pdo->prepare('SELECT is_available, is_active FROM daily_market_prices WHERE id = ?');
+                            $vegLockSql = $isSqlite
+                                ? 'SELECT is_available, is_active FROM daily_market_prices WHERE id = ?'
+                                : 'SELECT is_available, is_active FROM daily_market_prices WHERE id = ? FOR UPDATE';
+                            $stkVeg = $pdo->prepare($vegLockSql);
                             $stkVeg->execute([$vegId]);
                             $vegRow = $stkVeg->fetch(PDO::FETCH_ASSOC);
                             if ($vegRow !== false) {
                                 $isAvail = (int)($vegRow['is_available'] ?? 1);
                                 $isActive = (int)($vegRow['is_active'] ?? 1);
-                                if ($isAvail === 0 && $isActive === 0) {
-                                    $stockErrors[] = $line['name'] . ' is currently out of stock in today\'s market.';
+                                if ($isAvail === 0 || $isActive === 0) {
+                                    $stockErrors[] = $line['name'] . ' is currently unavailable in today\'s market.';
                                 }
                             }
                         } catch (Throwable $e) {
@@ -772,33 +960,28 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 }
 
 
-                // Case B: Products table items
-                $pid = 0;
-                if (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanLineId, $m)) {
-                    $pid = (int)$m[1];
-                } elseif (is_numeric($cleanLineId)) {
-                    $pid = (int)$cleanLineId;
-                }
+                // Case B: only rows explicitly resolved to the products table
+                // may be stock-checked/decremented. A category app's numeric
+                // cart ID is not necessarily a products.id.
+                $pid = (int)($line['product_id'] ?? 0);
 
                 if ($pid > 0) {
                     $lockSql = $isMysql
-                        ? 'SELECT id, name, stock FROM products WHERE id = ? AND status = 1 FOR UPDATE'
-                        : 'SELECT id, name, stock FROM products WHERE id = ? AND status = 1';
+                        ? 'SELECT id, name, stock, status FROM products WHERE id = ? FOR UPDATE'
+                        : 'SELECT id, name, stock, status FROM products WHERE id = ?';
                     $stk = $pdo->prepare($lockSql);
                     $stk->execute([$pid]);
                     $prod = $stk->fetch(PDO::FETCH_ASSOC);
-                    if ($prod !== false) {
-                        $dbProdName = strtolower(trim((string)($prod['name'] ?? '')));
-                        $lineProdName = strtolower(trim((string)preg_replace('/\s*\([^)]*\)\s*$/', '', $line['name'])));
-                        if ($dbProdName === $lineProdName || str_contains($lineProdName, $dbProdName) || str_contains($dbProdName, $lineProdName)) {
-                            $reservedByOthers = ksrGetReservedQuantity($pdo, $pid, $currentSid);
-                            $availableStock   = max(0, (int)$prod['stock'] - $reservedByOthers);
-                            if ($availableStock < (int)$line['qty']) {
-                                $stockErrors[] = $line['name'] . ': only ' . $availableStock . ' left in stock (you requested ' . (int)$line['qty'] . ').';
-                            }
-                            continue;
-                        }
+                    if ($prod === false || (int)$prod['status'] !== 1) {
+                        $stockErrors[] = $line['name'] . ': the product is no longer available.';
+                        continue;
                     }
+                    $reservedByOthers = ksrGetReservedQuantity($pdo, $pid, $currentSid);
+                    $availableStock = max(0, (int)$prod['stock'] - $reservedByOthers);
+                    if ($availableStock < (int)$line['qty']) {
+                        $stockErrors[] = $line['name'] . ': only ' . $availableStock . ' left in stock (you requested ' . (int)$line['qty'] . ').';
+                    }
+                    continue;
                 }
 
                 // Case C: Virtual / category catalog / multi-store items
@@ -822,14 +1005,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 VALUES (?, ?, ?, ?, ?, ?)
             ");
             foreach ($priced['line_items'] as $line) {
-                $rawLineId = (string)($line['id'] ?? '');
-                $cleanLineId = explode(':', $rawLineId)[0];
-                $pid = 0;
-                if (preg_match('/^[a-zA-Z0-9\-]+_(\d+)$/', $cleanLineId, $m)) {
-                    $pid = (int)$m[1];
-                } elseif (is_numeric($cleanLineId)) {
-                    $pid = (int)$cleanLineId;
-                }
+                $pid = (int)($line['product_id'] ?? 0);
 
                 $stmt->execute([
                     $orderId,
@@ -839,39 +1015,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                     $line['unit_price'],
                     $line['total'],
                 ]);
-                // Decrement stock atomically only for items in products table whose name matches
+                // Decrement products.stock & inventory.quantity atomically and record stock_history.
                 if ($pid > 0) {
-                    $chk = $pdo->prepare('SELECT id, name, stock FROM products WHERE id = ?');
-                    $chk->execute([$pid]);
-                    $pRow = $chk->fetch(PDO::FETCH_ASSOC);
-                    if ($pRow) {
-                        $dbProdName = strtolower(trim((string)($pRow['name'] ?? '')));
-                        $lineProdName = strtolower(trim((string)preg_replace('/\s*\([^)]*\)\s*$/', '', $line['name'])));
-                        if ($dbProdName === $lineProdName || str_contains($lineProdName, $dbProdName) || str_contains($dbProdName, $lineProdName)) {
-                            $oldStock = (int)($pRow['stock'] ?? 0);
-                            $qtyDec   = (int)$line['qty'];
-                            $newStock = max(0, $oldStock - $qtyDec);
-                            if ($isMysql) {
-                                $pdo->prepare('UPDATE products SET stock = GREATEST(0, stock - ?) WHERE id = ?')
-                                    ->execute([$qtyDec, $pid]);
-                            } else {
-                                $pdo->prepare('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?')
-                                    ->execute([$qtyDec, $pid]);
-                            }
-                            try {
-                                ksrRecordStockHistory(
-                                    $pdo,
-                                    $pid,
-                                    $oldStock,
-                                    $newStock,
-                                    'order',
-                                    "Order #{$orderNumber}",
-                                    $userId
-                                );
-                            } catch (Throwable $shEx) {
-                                error_log('stock_history insert: ' . $shEx->getMessage());
-                            }
-                        }
+                    $qtyDec = max(1, (int)$line['qty']);
+                    $stockAdj = ksrAdjustProductStock(
+                        $pdo,
+                        $pid,
+                        -$qtyDec,
+                        'order',
+                        "Order #{$orderNumber}",
+                        $userId ? (int)$userId : null
+                    );
+                    if (($stockAdj['success'] ?? false) !== true) {
+                        throw new RuntimeException((string)($stockAdj['error'] ?? ('Atomic stock update failed for product ' . $pid)));
                     }
                 }
             }
@@ -922,6 +1078,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 $userId,
             ]);
 
+            if (in_array($payment_method, ['upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay'], true) && $payment_status !== 'paid') {
+                $ordUpdate = $pdo->prepare("UPDATE orders SET status = 'pending', payment_status = 'pending' WHERE id = ?");
+                $ordUpdate->execute([$orderId]);
+            }
+
             if ($payment_method === 'cod') {
                 $ordUpdate = $pdo->prepare(
                     "UPDATE orders SET payment_status = 'cod_pending', status = 'confirmed' WHERE id = ?"
@@ -930,7 +1091,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
             }
 
             $pdo->commit();
-
             // Finalize post-commit side effects uniformly for all payment paths:
             // coupon usage tracking, session reservation release, and idempotency response caching.
             $finalizeCreateOrder = function (array $response) use (
@@ -956,6 +1116,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 $response['discount']    = $couponDiscount;
                 $response['coupon_code'] = $appliedCouponCode;
                 if (!empty($response['success'])) {
+                    // Finalize client-side cart clearing only after the order
+                    // has committed and is ready to return success.
+                    $_SESSION['cart'] = [];
+                    ksrCartPersistIfLoggedIn($pdo);
+                    $response['clear_cart'] = true;
                     try {
                         require_once __DIR__ . '/delivery/bootstrap.php';
                         if (function_exists('delivery_notify_new_order')) {
@@ -1076,11 +1241,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
 
             // Direct Bank Transfer without immediate UTR
             if ($payment_method === 'bank_transfer') {
+                require_once __DIR__ . '/payment-methods/upi/config.php';
+                $btCfg = function_exists('getBankTransferConfig') ? getBankTransferConfig($pdo) : [];
                 $ksrPid = $createKsrPayTransaction('bank_transfer');
                 $_SESSION['cart'] = [];
                 $redirectTarget = $ksrPid
                     ? ('/payment-methods/bank-transfer/instructions.php?pid=' . urlencode($ksrPid) . '&oid=' . $orderId)
                     : ('/payment/index.php?oid=' . $orderId);
+                $bankMsg = !empty($btCfg['is_configured'])
+                    ? ('Order initiated! Please transfer ₹' . number_format($total, 2) . ' to ' . ($btCfg['bank_name'] ?? 'Merchant Bank') . ' account ' . ($btCfg['account_number'] ?? '') . ' (IFSC: ' . ($btCfg['ifsc'] ?? '') . ').')
+                    : ('Order initiated! Please complete your transfer of ₹' . number_format($total, 2) . ' using the verified merchant bank details.');
                 $finalizeCreateOrder([
                     'success' => true,
                     'order_id' => $orderId,
@@ -1092,7 +1262,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                     'customer_name' => $name,
                     'customer_email' => $email,
                     'customer_phone' => $phone,
-                    'message' => 'Order initiated! Please transfer ₹' . number_format($total, 2) . ' to SBI account 00000033196470488 (IFSC: SBIN0011275).'
+                    'message' => $bankMsg
                 ]);
             }
 
@@ -1281,6 +1451,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.5, user-scalable=yes" />
     <title>KSR GURU JI - Secure Checkout</title>
+    <meta name="description" content="Complete your KSR GURU JI order securely — review items, enter shipping details, and pay. B2C retail and B2B wholesale checkout." />
     <!-- PWA / WebToNative -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#0f7b3a" />
@@ -1347,56 +1518,56 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 </div>
 
                 <?php if (!empty($savedAddresses)): ?>
-                <div style="margin-bottom:14px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;">
-                    <div style="font-size:0.78rem;font-weight:700;color:#166534;margin-bottom:8px;">
-                        <i class="fas fa-bookmark"></i> Quick-fill from Saved Addresses:
+                    <div style="margin-bottom:14px;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;">
+                        <div style="font-size:0.78rem;font-weight:700;color:#166534;margin-bottom:8px;">
+                            <i class="fas fa-bookmark"></i> Quick-fill from Saved Addresses:
+                        </div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <?php foreach ($savedAddresses as $idx => $sa): ?>
+                                <button type="button" class="saved-addr-pill"
+                                    onclick='fillSavedAddress(<?php echo json_encode([
+                                                                    "full_name" => (string)$sa["full_name"],
+                                                                    "phone" => (string)$sa["phone"],
+                                                                    "address" => (string)$sa["address"],
+                                                                    "city" => (string)$sa["city"],
+                                                                    "pincode" => (string)$sa["pincode"],
+                                                                ], JSON_HEX_APOS | JSON_HEX_QUOT); ?>)'
+                                    style="padding:6px 11px;border-radius:20px;border:1.5px solid <?php echo $idx === 0 ? '#0f7b3a' : '#86efac'; ?>;background:#fff;color:#14532d;font-size:0.78rem;font-weight:700;cursor:pointer;">
+                                    <?php echo htmlspecialchars((string)$sa['label']); ?> — <?php echo htmlspecialchars((string)$sa['city']); ?><?php echo !empty($sa['is_default']) ? ' ★' : ''; ?>
+                                </button>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <?php foreach ($savedAddresses as $idx => $sa): ?>
-                            <button type="button" class="saved-addr-pill"
-                                onclick='fillSavedAddress(<?php echo json_encode([
-                                    "full_name" => (string)$sa["full_name"],
-                                    "phone" => (string)$sa["phone"],
-                                    "address" => (string)$sa["address"],
-                                    "city" => (string)$sa["city"],
-                                    "pincode" => (string)$sa["pincode"],
-                                ], JSON_HEX_APOS | JSON_HEX_QUOT); ?>)'
-                                style="padding:6px 11px;border-radius:20px;border:1.5px solid <?php echo $idx === 0 ? '#0f7b3a' : '#86efac'; ?>;background:#fff;color:#14532d;font-size:0.78rem;font-weight:700;cursor:pointer;">
-                                <?php echo htmlspecialchars((string)$sa['label']); ?> — <?php echo htmlspecialchars((string)$sa['city']); ?><?php echo !empty($sa['is_default']) ? ' ★' : ''; ?>
-                            </button>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
                 <?php endif; ?>
 
                 <div class="form-row-2">
                     <div class="form-group">
-                        <label>Full Name <span class="required">*</span></label>
-                        <input type="text" id="fullName" placeholder="John Doe" value="<?php echo htmlspecialchars($userName); ?>" />
+                        <label for="fullName">Full Name <span class="required" aria-hidden="true">*</span></label>
+                        <input type="text" id="fullName" name="fullName" autocomplete="name" aria-required="true" aria-describedby="fullNameError" placeholder="John Doe" value="<?php echo htmlspecialchars($userName); ?>" />
                         <div class="error-text" id="fullNameError">Please enter your full name</div>
                     </div>
                     <div class="form-group">
-                        <label>Mobile Number <span class="required">*</span></label>
-                        <input type="tel" id="mobile" placeholder="9876543210" maxlength="10" value="<?php echo htmlspecialchars($userPhone); ?>" />
+                        <label for="mobile">Mobile Number <span class="required" aria-hidden="true">*</span></label>
+                        <input type="tel" id="mobile" name="mobile" autocomplete="tel" aria-required="true" aria-describedby="mobileError" placeholder="9876543210" maxlength="10" value="<?php echo htmlspecialchars($userPhone); ?>" />
                         <div class="error-text" id="mobileError">Enter a valid 10-digit number</div>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label>Delivery Address <span class="required">*</span></label>
-                    <input type="text" id="address" placeholder="Street, building, landmark" value="<?php echo htmlspecialchars($userAddress); ?>" />
+                    <label for="address">Delivery Address <span class="required" aria-hidden="true">*</span></label>
+                    <input type="text" id="address" name="address" autocomplete="street-address" aria-required="true" aria-describedby="addressError" placeholder="Street, building, landmark" value="<?php echo htmlspecialchars($userAddress); ?>" />
                     <div class="error-text" id="addressError">Please enter your delivery address</div>
                 </div>
 
                 <div class="form-row-2">
                     <div class="form-group">
-                        <label>City <span class="required">*</span></label>
-                        <input type="text" id="city" placeholder="Mumbai" value="<?php echo htmlspecialchars($userCity); ?>" />
+                        <label for="city">City <span class="required" aria-hidden="true">*</span></label>
+                        <input type="text" id="city" name="city" autocomplete="address-level2" aria-required="true" aria-describedby="cityError" placeholder="Mumbai" value="<?php echo htmlspecialchars($userCity); ?>" />
                         <div class="error-text" id="cityError">Please enter your city</div>
                     </div>
                     <div class="form-group">
-                        <label>Pincode <span class="required">*</span></label>
-                        <input type="text" id="pincode" placeholder="400001" maxlength="6" value="<?php echo htmlspecialchars($userPincode); ?>" />
+                        <label for="pincode">Pincode <span class="required" aria-hidden="true">*</span></label>
+                        <input type="text" id="pincode" name="pincode" autocomplete="postal-code" aria-required="true" aria-describedby="pincodeError" placeholder="400001" maxlength="6" value="<?php echo htmlspecialchars($userPincode); ?>" />
                         <div class="error-text" id="pincodeError">Enter a 6-digit pincode</div>
                     </div>
                 </div>
@@ -1409,97 +1580,129 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             <div class="card">
                 <div class="card-title"><i class="fas fa-credit-card"></i> Payment Method</div>
 
+                <div class="payment-live-bar" id="paymentLiveBar" aria-live="polite">
+                    <span class="payment-live-status">
+                        <span class="payment-live-dot" id="paymentLiveDot"></span>
+                        <span id="paymentLiveText">Checking live payment availability...</span>
+                    </span>
+                    <button type="button" class="payment-refresh-btn" id="refreshPaymentMethodsBtn" title="Refresh payment method availability">
+                        <i class="fas fa-sync-alt"></i> <span>Refresh</span>
+                    </button>
+                </div>
+
+                <div class="payment-maintenance-banner" id="paymentGlobalBanner" role="alert">
+                    <i class="fas fa-exclamation-triangle" style="margin-top:2px;flex-shrink:0;"></i>
+                    <div id="paymentGlobalBannerText"></div>
+                </div>
+
                 <div class="payment-grid" id="paymentGrid">
                     <!-- Cash on Delivery — FIRST & PROMINENT -->
-                    <div class="payment-option" data-method="cod" style="border-color:#f59e0b; background:linear-gradient(135deg,#fffbeb,#fef3c7);">
+                    <div class="payment-option" data-method="cod" data-eval-code="cod" style="border-color:#f59e0b; background:linear-gradient(135deg,#fffbeb,#fef3c7);">
                         <span class="check-mark"><i class="fas fa-check-circle" style="color:#f59e0b;"></i></span>
                         <div class="icon-wrap" style="color:#f59e0b;"><i class="fas fa-hand-holding-usd"></i></div>
                         <div class="payment-text">
                             <span class="label">Cash on Delivery</span>
                             <span class="sub-label">Pay at doorstep 💵</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- Pay by UPI -->
-                    <div class="payment-option selected" data-method="upi">
+                    <div class="payment-option selected" data-method="upi" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color:#0f7b3a;"><i class="fas fa-mobile-alt"></i></div>
                         <div class="payment-text">
                             <span class="label">Pay by UPI</span>
-                            <span class="sub-label">Google Pay, PhonePe, Paytm, BHIM &amp; QR</span>
-                            <span class="sub-label">GPay, PhonePe, Paytm &amp; BHIM</span>
+                            <span class="sub-label">GPay, PhonePe, Paytm, BHIM &amp; QR</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- Scan QR Code -->
-                    <div class="payment-option" data-method="qr">
+                    <div class="payment-option" data-method="qr" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color:#10b981;"><i class="fas fa-qrcode"></i></div>
                         <div class="payment-text">
                             <span class="label">Scan QR Code</span>
                             <span class="sub-label">UPI QR Scanner</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- Google Pay -->
-                    <div class="payment-option" data-method="gpay">
+                    <div class="payment-option" data-method="gpay" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color: #4285f4;"><i class="fab fa-google-pay"></i></div>
                         <div class="payment-text">
                             <span class="label">Google Pay</span>
                             <span class="sub-label">UPI</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- PhonePe -->
-                    <div class="payment-option" data-method="phonepe">
+                    <div class="payment-option" data-method="phonepe" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color: #5f259f;"><i class="fas fa-mobile-alt"></i></div>
                         <div class="payment-text">
                             <span class="label">PhonePe</span>
                             <span class="sub-label">UPI</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- Paytm -->
-                    <div class="payment-option" data-method="paytm">
+                    <div class="payment-option" data-method="paytm" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color: #00baf2;"><i class="fas fa-wallet"></i></div>
                         <div class="payment-text">
                             <span class="label">Paytm</span>
                             <span class="sub-label">Wallet / UPI</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- BHIM UPI -->
-                    <div class="payment-option" data-method="bhim">
+                    <div class="payment-option" data-method="bhim" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color: #1a73e8;"><i class="fas fa-hand-holding-heart"></i></div>
                         <div class="payment-text">
                             <span class="label">BHIM UPI</span>
                             <span class="sub-label">NPCI</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
                     <!-- Amazon Pay -->
-                    <div class="payment-option" data-method="amazonpay">
+                    <div class="payment-option" data-method="amazonpay" data-eval-code="upi">
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
                         <div class="icon-wrap" style="color: #ff9900;"><i class="fab fa-amazon"></i></div>
                         <div class="payment-text">
                             <span class="label">Amazon Pay</span>
                             <span class="sub-label">Wallet</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
 
 
                     <!-- Bank Transfer (NEFT / IMPS) -->
-                    <div class="payment-option" data-method="bank_transfer">
+                    <div class="payment-option" data-method="bank_transfer" data-eval-code="bank_transfer">
                         <span class="check-mark"><i class="fas fa-check-circle" style="color:#0284c7;"></i></span>
                         <div class="icon-wrap" style="color: #0284c7;"><i class="fas fa-university"></i></div>
                         <div class="payment-text">
                             <span class="label">Bank Transfer</span>
                             <span class="sub-label">SBI Direct (NEFT/IMPS) 🏦</span>
                         </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
                     </div>
                 </div>
 
@@ -1636,6 +1839,9 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         <div>
             <div class="summary-card">
                 <div class="summary-title"><i class="fas fa-receipt"></i> Order Summary</div>
+
+                <!-- Non-blocking item availability banner (populated on 409 unavailable_items) -->
+                <div id="checkoutUnavailableBanner" role="alert" aria-live="polite" style="display:none;margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#fff7ed;border:1.5px solid #fdba74;color:#7c2d12;"></div>
 
                 <!-- Dynamic order items -->
                 <div id="orderItems">
@@ -1838,7 +2044,8 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         body: formData,
                         headers: {
                             'Accept': 'application/json'
-                        }
+                        },
+                        timeout: 10000
                     });
                     const text = await response.text();
                     lastText = text;
@@ -1865,7 +2072,6 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     }
                 } catch (fetchErr) {
                     lastError = fetchErr;
-                    console.warn(`Checkout request at ${endpoint} failed:`, fetchErr);
                 }
             }
             return {
@@ -1981,53 +2187,52 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             }
         };
 
-        const COD_LIMIT = 10000; // ₹10,000 COD limit
+        let COD_LIMIT = <?= defined('KSR_COD_LIMIT') ? (float)KSR_COD_LIMIT : 2000 ?>; // Synced live from /api/payment/methods.php
         const DELIVERY_CHARGE = 15; // fixed delivery fee
-        const UPI_ID = 'jyampallepparathod-1@oksbi';
-        const APP_UPI_IDS = {
-            gpay: 'jyampallepparathod-1@oksbi', // Axis — avoids ICICI→SBI cross-bank block
-            phonepe: '9590902742@axl',
-            paytm: '9590902742@ptyes',
-            amazonpay: '8088584421@apl',
-            bhim: '9590902742@upi',
-            upi: 'jyampallepparathod-1@oksbi',
-            qr: 'jyampallepparathod-1@oksbi'
-        };
-        const MERCHANT_UPI_ACCOUNTS = [{
-                name: 'Google Pay',
-                id: 'jyampallepparathod-1@oksbi'
-            },
-            {
-                name: 'PhonePe',
-                id: '9590902742@axl'
-            },
-            {
-                name: 'Paytm',
-                id: '9590902742@ptyes'
-            },
-            {
-                name: 'Amazon Pay',
-                id: '8088584421@apl'
-            },
-            {
-                name: 'BHIM UPI',
-                id: '9590902742@upi'
+        const KSR_IS_GUEST = <?= $isLoggedIn ? 'false' : 'true' ?>;
+        <?php
+        require_once __DIR__ . '/payment-methods/upi/config.php';
+        $checkoutCfgPdo = isset($pdo) && $pdo instanceof PDO ? $pdo : null;
+        if (!$checkoutCfgPdo && function_exists('getDBConnection')) {
+            try {
+                $checkoutCfgPdo = getDBConnection();
+            } catch (Throwable $ignore) {
+                $checkoutCfgPdo = null;
             }
+        }
+        $chkUpiCfg      = function_exists('getUpiConfig') ? getUpiConfig($checkoutCfgPdo) : ['upi_id' => '', 'merchant_name' => 'KSR GURU JI', 'qr_image_path' => '', 'is_configured' => false];
+        $chkBtCfg       = function_exists('getBankTransferConfig') ? getBankTransferConfig($checkoutCfgPdo) : ['account_holder' => '', 'bank_name' => 'Merchant Bank', 'account_number' => '', 'ifsc' => '', 'account_type' => 'Current', 'is_configured' => false];
+        $chkUpiAccounts = function_exists('getCheckoutUpiAccounts') ? getCheckoutUpiAccounts($checkoutCfgPdo) : [];
+        $chkPrimaryUpi  = (string)($chkUpiCfg['upi_id'] ?? '');
+        $chkAppUpiMap   = [
+            'upi' => $chkPrimaryUpi,
+            'qr'  => $chkPrimaryUpi,
         ];
-        const MERCHANT_UPI_IDS = [
-            'jyampallepparathod-1@oksbi',
-            '9590902742@axl',
-            '9590902742@ptyes',
-            '8088584421@apl',
-            '9590902742@upi'
-        ];
-        const BANK_DETAILS = {
-            accountName: 'mr.JAMPALEPPA KRUSHNAPPA RATHOD',
-            bankName: 'State Bank of India',
-            accountNumber: '00000033196470488',
-            ifsc: 'SBIN0011275',
-            accountType: 'Savings'
-        };
+        foreach ($chkUpiAccounts as $chkAcc) {
+            if (!empty($chkAcc['key']) && !empty($chkAcc['id'])) {
+                $chkAppUpiMap[$chkAcc['key']] = (string)$chkAcc['id'];
+            }
+        }
+        foreach (['gpay', 'phonepe', 'paytm', 'amazonpay', 'bhim'] as $chkAppKey) {
+            if (empty($chkAppUpiMap[$chkAppKey])) {
+                $chkAppUpiMap[$chkAppKey] = $chkPrimaryUpi;
+            }
+        }
+        ?>
+        const UPI_ID = <?= json_encode($chkPrimaryUpi, JSON_UNESCAPED_SLASHES) ?>;
+        const UPI_MERCHANT_NAME = <?= json_encode((string)($chkUpiCfg['merchant_name'] ?? 'KSR GURU JI'), JSON_UNESCAPED_SLASHES) ?>;
+        const UPI_QR_IMAGE = <?= json_encode((string)($chkUpiCfg['qr_image_path'] ?? ''), JSON_UNESCAPED_SLASHES) ?>;
+        const APP_UPI_IDS = <?= json_encode($chkAppUpiMap, JSON_UNESCAPED_SLASHES) ?>;
+        const MERCHANT_UPI_ACCOUNTS = <?= json_encode(array_map(fn($a) => ['name' => $a['name'], 'id' => $a['id']], $chkUpiAccounts), JSON_UNESCAPED_SLASHES) ?>;
+        const MERCHANT_UPI_IDS = <?= json_encode(array_values(array_unique(array_filter(array_column($chkUpiAccounts, 'id')))), JSON_UNESCAPED_SLASHES) ?>;
+        const BANK_DETAILS = <?= json_encode([
+                                    'configured'    => !empty($chkBtCfg['is_configured']),
+                                    'accountName'   => (string)($chkBtCfg['account_holder'] ?? ''),
+                                    'bankName'      => (string)($chkBtCfg['bank_name'] ?? 'Merchant Bank'),
+                                    'accountNumber' => (string)($chkBtCfg['account_number'] ?? ''),
+                                    'ifsc'          => (string)($chkBtCfg['ifsc'] ?? ''),
+                                    'accountType'   => (string)($chkBtCfg['account_type'] ?? 'Current'),
+                                ], JSON_UNESCAPED_SLASHES) ?>;
         const COMPANY_NAME = 'KSR GURU JI';
         const COMPANY_PHONE = '8088584421';
         const COMPANY_EMAIL = 'ksrguruji26@gmail.com';
@@ -2037,6 +2242,8 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         //  STATE
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         const KSR_CSRF_TOKEN = <?php echo json_encode((string)($_SESSION['csrf_token'] ?? '')); ?>;
+        window.KSR_CSRF_TOKEN = KSR_CSRF_TOKEN;
+
         function generateIdempotencyKey() {
             if (window.crypto && typeof window.crypto.randomUUID === 'function') {
                 return window.crypto.randomUUID();
@@ -2051,6 +2258,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         let unifiedItems = [];
         let selectedMethod = 'upi';
         let subtotal = 0;
+        let placeOrderInFlight = false;
         let userLocation = {
             lat: null,
             lng: null,
@@ -2058,11 +2266,19 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         };
         let lastGeneratedOrder = null; // store for PDF download
         let lastWhatsAppMessage = ''; // store for re‑send
+        let livePaymentMethods = {}; // keyed by API method code (upi, cod, bank_transfer, razorpay, ...)
+        let liveHealth = null;
+        let paymentMethodsReqSeq = 0;
+        let paymentMethodsDebounceTimer = null;
+        let paymentMethodsPollTimer = null;
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         //  DOM REFS
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        const paymentOptions = document.querySelectorAll('.payment-option');
+        const paymentGrid = document.getElementById('paymentGrid');
+        function getPaymentOptionElements() {
+            return Array.from(document.querySelectorAll('#paymentGrid .payment-option'));
+        }
         const detailPanel = document.getElementById('paymentDetail');
         const detailTitle = document.getElementById('detailTitle');
         const detailContent = document.getElementById('detailContent');
@@ -2148,6 +2364,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             setVal('address', addr.address || '');
             setVal('city', addr.city || '');
             setVal('pincode', addr.pincode || '');
+            schedulePaymentMethodsRefresh(80);
             showToast('📍 Saved address filled.', 'success', 2000);
         }
 
@@ -2178,17 +2395,29 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             const inp = document.getElementById('checkoutCouponInput');
             const errEl = document.getElementById('checkoutCouponErrorText');
             const code = inp ? inp.value.trim().toUpperCase() : '';
-            if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+            if (errEl) {
+                errEl.style.display = 'none';
+                errEl.textContent = '';
+            }
             if (!code) {
-                if (errEl) { errEl.textContent = 'Please enter a coupon code.'; errEl.style.display = 'block'; }
+                if (errEl) {
+                    errEl.textContent = 'Please enter a coupon code.';
+                    errEl.style.display = 'block';
+                }
                 return;
             }
             try {
                 const res = await fetch('/api/coupons/validate.php', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
                     credentials: 'same-origin',
-                    body: JSON.stringify({ code, subtotal })
+                    body: JSON.stringify({
+                        code,
+                        subtotal
+                    })
                 });
                 const data = await res.json();
                 if (data.success) {
@@ -2202,10 +2431,16 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     renderPaymentDetail(selectedMethod);
                     showToast('🎟️ Coupon applied: ' + (data.message || code), 'success', 2500);
                 } else {
-                    if (errEl) { errEl.textContent = data.error || 'Invalid coupon.'; errEl.style.display = 'block'; }
+                    if (errEl) {
+                        errEl.textContent = data.error || 'Invalid coupon.';
+                        errEl.style.display = 'block';
+                    }
                 }
             } catch (e) {
-                if (errEl) { errEl.textContent = 'Could not validate coupon. Please try again.'; errEl.style.display = 'block'; }
+                if (errEl) {
+                    errEl.textContent = 'Could not validate coupon. Please try again.';
+                    errEl.style.display = 'block';
+                }
             }
         }
 
@@ -2213,7 +2448,10 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             appliedCoupon = null;
             checkoutIdempotencyKey = generateIdempotencyKey();
             try {
-                await fetch('/api/coupons/remove.php', { method: 'POST', credentials: 'same-origin' });
+                await fetch('/api/coupons/remove.php', {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                });
             } catch (_) {}
             const inp = document.getElementById('checkoutCouponInput');
             if (inp) inp.value = '';
@@ -2326,6 +2564,66 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         //  LOAD UNIFIED CART
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        function normalizeCartItemName(name) {
+            return String(name || '')
+                .replace(/\s*\([^)]*\)\s*$/g, '')
+                .trim()
+                .toLowerCase();
+        }
+
+        function extractCartItemVariant(item) {
+            if (!item || typeof item !== 'object') return '';
+            const direct = String(item.variant || item.weightLabel || item.variantSize || '').trim().toLowerCase();
+            if (direct) return direct;
+            const nm = String(item.name || item.name_en || item.displayName || item.nameEn || '');
+            const m = nm.match(/\(([^)]+)\)\s*$/);
+            return m ? m[1].trim().toLowerCase() : '';
+        }
+
+        function normalizeStoreToken(val) {
+            return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+        }
+
+        function isDuplicateOfUnifiedItem(existingList, candidate) {
+            const candId = String(candidate.id || '').trim();
+            const candBaseId = candId.split(':')[0];
+            const candProdId = String(candidate.productId || '').trim();
+            const candCleanName = normalizeCartItemName(candidate.name);
+            const candStore = normalizeStoreToken(candidate.storeName);
+            const candStoreKey = normalizeStoreToken(candidate.sourceKey);
+            const candVariant = extractCartItemVariant(candidate.originalRef || candidate);
+
+            return existingList.some(existing => {
+                const exId = String(existing.id || '').trim();
+                const exBaseId = exId.split(':')[0];
+                const exProdId = String(existing.productId || '').trim();
+                const exCleanName = normalizeCartItemName(existing.name);
+                const exStore = normalizeStoreToken(existing.storeName);
+                const exOrigStore = normalizeStoreToken(existing.originalRef && existing.originalRef.store);
+                const exVariant = extractCartItemVariant(existing.originalRef || existing);
+                const variantsCompatible = (!exVariant || !candVariant || exVariant === candVariant);
+
+                if (candId !== '' && exId === candId) {
+                    return true;
+                }
+                if (candBaseId !== '' && exBaseId !== '' && candBaseId === exBaseId && variantsCompatible) {
+                    return true;
+                }
+                if (candProdId !== '' && exProdId !== '' && candProdId === exProdId && variantsCompatible) {
+                    return true;
+                }
+                if (candCleanName !== '' && exCleanName === candCleanName && variantsCompatible) {
+                    const storeMatches = (exOrigStore !== '' && (exOrigStore === candStore || exOrigStore === candStoreKey)) ||
+                        (exStore !== '' && exStore === candStore) ||
+                        existing.sourceKey === 'session';
+                    if (storeMatches) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
+
         function loadUnifiedCart() {
             unifiedItems = [];
             // 1. Load from PHP Session Cart (source of truth)
@@ -2333,10 +2631,11 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 sessionCartItems.forEach(item => {
                     let baseItem = {
                         sourceKey: 'session',
-                        storeName: 'Session',
+                        storeName: (item && item.store) ? String(item.store) : 'Session',
                         originalRef: item,
                         id: item.id || item.product_id,
-                        quantity: item.qty || item.quantity || 1,
+                        productId: item.product_id || item.id,
+                        quantity: parseInt(item.qty || item.quantity || 1, 10) || 1,
                         price: parseFloat(item.price || 0),
                         name: item.name,
                         image: normalizeImagePathJS(item.image),
@@ -2349,7 +2648,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 });
             }
 
-            // 2. Load from localStorage as fallback
+            // 2. Load from localStorage as fallback (deduplicated against session truth)
             for (let [storeId, store] of Object.entries(STORES)) {
                 const raw = localStorage.getItem(store.key);
                 if (!raw) continue;
@@ -2358,16 +2657,13 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     if (!Array.isArray(cartArray)) continue;
                     cartArray.forEach(item => {
                         let itemId = item.id || item.productId || item.variantId;
-                        // Avoid duplicates from session
-                        if (unifiedItems.some(i => String(i.id) === String(itemId))) {
-                            return;
-                        }
                         let baseItem = {
                             sourceKey: store.key,
                             storeName: store.name,
                             originalRef: item,
                             id: itemId,
-                            quantity: item.quantity || item.qty || 1,
+                            productId: item.product_id || item.productId || null,
+                            quantity: parseInt(item.quantity || item.qty || 1, 10) || 1,
                             price: parseFloat(item.price || item.unitPrice || item.variantPrice || 0),
                             name: item.name || item.name_en || item.displayName || item.nameEn,
                             image: normalizeImagePathJS(item.image || item.imgUrl || item.imageUrl),
@@ -2375,6 +2671,9 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         };
                         if (!baseItem.name) baseItem.name = `Item ${baseItem.id || 'unknown'}`;
                         if (!baseItem.image) baseItem.image = 'https://placehold.co/200x200?text=Product';
+                        if (isDuplicateOfUnifiedItem(unifiedItems, baseItem)) {
+                            return;
+                        }
                         if (baseItem.price && baseItem.quantity) {
                             unifiedItems.push(baseItem);
                         }
@@ -2386,6 +2685,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             subtotal = unifiedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
             updateSummary();
             renderPaymentDetail(selectedMethod);
+            schedulePaymentMethodsRefresh(120);
         }
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -2410,7 +2710,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 html = `<p style="color:#64748b; text-align:center; padding:1rem 0;">Your cart is empty.</p>`;
                 placeOrderBtn.disabled = true;
             } else {
-                placeOrderBtn.disabled = false;
+                placeOrderBtn.disabled = !!(liveHealth && (liveHealth.maintenance_mode || liveHealth.available_count === 0));
                 unifiedItems.forEach(item => {
                     const itemTotal = item.price * item.quantity;
 
@@ -2468,6 +2768,250 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 });
             }
             orderItemsContainer.innerHTML = html;
+            schedulePaymentMethodsRefresh(250);
+        }
+
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        //  REAL-TIME PAYMENT METHODS EVALUATION
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        function getEvalCodeForMethod(method) {
+            const m = String(method || '').toLowerCase();
+            if (['qr', 'gpay', 'phonepe', 'paytm', 'bhim', 'amazonpay'].includes(m)) {
+                return 'upi';
+            }
+            return m;
+        }
+
+        function getEvaluatedMethod(method) {
+            const code = getEvalCodeForMethod(method);
+            return livePaymentMethods[code] || null;
+        }
+
+        function badgeForEvaluatedMethod(m) {
+            if (!m) return { text: 'Checking...', cls: 'pm-badge--available' };
+            if (m.available) {
+                if (m.gateway_mode === 'test') {
+                    return { text: 'Test Mode', cls: 'pm-badge--test' };
+                }
+                return { text: 'Available', cls: 'pm-badge--available' };
+            }
+            const rc = String(m.reason_code || '').toUpperCase();
+            if (rc === 'MAINTENANCE' || rc === 'METHOD_MAINTENANCE' || rc === 'CUTOFF_WINDOW' || rc === 'METHOD_CUTOFF') {
+                return { text: 'Maintenance', cls: 'pm-badge--warning' };
+            }
+            if (rc === 'GATEWAY_UNCONFIGURED') {
+                return { text: 'Gateway Offline', cls: 'pm-badge--unavailable' };
+            }
+            if (rc === 'ABOVE_MAX_AMOUNT' || rc === 'BELOW_MIN_AMOUNT') {
+                return { text: 'Limit Exceeded', cls: 'pm-badge--warning' };
+            }
+            if (rc === 'PINCODE_BLOCKED' || rc === 'PINCODE_NOT_SERVICEABLE') {
+                return { text: 'Area Restricted', cls: 'pm-badge--warning' };
+            }
+            if (rc === 'LOGIN_REQUIRED') {
+                return { text: 'Login Required', cls: 'pm-badge--warning' };
+            }
+            if (rc === 'METHOD_DISABLED') {
+                return { text: 'Disabled', cls: 'pm-badge--unavailable' };
+            }
+            return { text: 'Unavailable', cls: 'pm-badge--unavailable' };
+        }
+
+        function syncExtraDynamicPaymentOptions(methods) {
+            if (!paymentGrid || !Array.isArray(methods)) return;
+            const staticEvalCodes = new Set(['cod', 'upi', 'bank_transfer']);
+            const activeDynamicCodes = new Set();
+
+            methods.forEach(m => {
+                const code = String(m.code || '').toLowerCase();
+                if (!code || staticEvalCodes.has(code)) return;
+                activeDynamicCodes.add(code);
+
+                let opt = paymentGrid.querySelector(`.payment-option[data-method="${code}"]`);
+                if (!opt) {
+                    opt = document.createElement('div');
+                    opt.className = 'payment-option';
+                    opt.dataset.method = code;
+                    opt.dataset.evalCode = code;
+                    opt.dataset.dynamicMethod = '1';
+                    const iconCls = m.icon ? `fas ${escapeHtml(m.icon)}` : 'fas fa-credit-card';
+                    opt.innerHTML = `
+                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
+                        <div class="icon-wrap" style="color:#2563eb;"><i class="${iconCls}"></i></div>
+                        <div class="payment-text">
+                            <span class="label">${escapeHtml(m.label || code.toUpperCase())}</span>
+                            <span class="sub-label">${escapeHtml(m.description || 'Online Payment')}</span>
+                        </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
+                    `;
+                    paymentGrid.appendChild(opt);
+                }
+            });
+
+            paymentGrid.querySelectorAll('.payment-option[data-dynamic-method="1"]').forEach(el => {
+                if (!activeDynamicCodes.has(el.dataset.method)) {
+                    el.remove();
+                }
+            });
+        }
+
+        function applyLivePaymentMethodsUI(payload) {
+            const methods = Array.isArray(payload.methods) ? payload.methods : [];
+            liveHealth = payload.health || null;
+            livePaymentMethods = {};
+
+            methods.forEach(m => {
+                const code = String(m.code || '').toLowerCase();
+                if (code) {
+                    livePaymentMethods[code] = m;
+                }
+            });
+
+            if (livePaymentMethods.cod && Number.isFinite(Number(livePaymentMethods.cod.max_amount)) && Number(livePaymentMethods.cod.max_amount) > 0) {
+                COD_LIMIT = Number(livePaymentMethods.cod.max_amount);
+            }
+
+            syncExtraDynamicPaymentOptions(methods);
+
+            const opts = getPaymentOptionElements();
+            opts.forEach(el => {
+                const method = el.dataset.method;
+                const evalCode = el.dataset.evalCode || getEvalCodeForMethod(method);
+                const m = livePaymentMethods[evalCode] || null;
+                const badgeEl = el.querySelector('.pm-badge');
+                const reasonEl = el.querySelector('.pm-reason');
+                const badge = badgeForEvaluatedMethod(m);
+
+                if (badgeEl) {
+                    badgeEl.className = `pm-badge ${badge.cls}`;
+                    badgeEl.textContent = badge.text;
+                }
+
+                if (m && !m.available) {
+                    el.classList.add('is-disabled');
+                    el.setAttribute('aria-disabled', 'true');
+                    if (reasonEl) {
+                        reasonEl.textContent = m.reason || m.condition_message || 'Currently unavailable';
+                        reasonEl.title = reasonEl.textContent;
+                    }
+                } else {
+                    el.classList.remove('is-disabled');
+                    el.setAttribute('aria-disabled', 'false');
+                    if (reasonEl) {
+                        const hint = m ? (m.condition_message || '') : '';
+                        reasonEl.textContent = hint;
+                        reasonEl.title = hint;
+                    }
+                }
+            });
+
+            // Live status bar
+            const liveDot = document.getElementById('paymentLiveDot');
+            const liveText = document.getElementById('paymentLiveText');
+            const globalBanner = document.getElementById('paymentGlobalBanner');
+            const globalBannerText = document.getElementById('paymentGlobalBannerText');
+            const availCount = liveHealth ? Number(liveHealth.available_count || 0) : methods.filter(m => m.available).length;
+            const totalCount = liveHealth ? Number(liveHealth.total_count || methods.length) : methods.length;
+            const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+            if (liveHealth && (liveHealth.maintenance_mode || availCount === 0)) {
+                if (liveDot) liveDot.className = 'payment-live-dot is-offline';
+                if (liveText) liveText.textContent = `Payments paused · Updated ${nowStr}`;
+                if (globalBanner && globalBannerText) {
+                    globalBannerText.innerHTML = `<strong>Payments Temporarily Unavailable:</strong> ${escapeHtml(liveHealth.maintenance_msg || 'All payment methods are currently unavailable for the current order conditions.')}`;
+                    globalBanner.classList.add('is-visible');
+                }
+            } else {
+                if (liveDot) liveDot.className = availCount < totalCount ? 'payment-live-dot is-warning' : 'payment-live-dot';
+                if (liveText) liveText.textContent = `Live · ${availCount} of ${totalCount} methods available · Updated ${nowStr}`;
+                if (globalBanner) globalBanner.classList.remove('is-visible');
+            }
+
+            // Ensure currently selected method is still available; otherwise auto-switch
+            const currentEval = getEvaluatedMethod(selectedMethod);
+            if (currentEval && !currentEval.available) {
+                const reasonMsg = currentEval.reason || `${selectedMethod.toUpperCase()} is currently unavailable.`;
+                const preferredOrder = ['upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bank_transfer', 'razorpay', 'cod'];
+                let nextOpt = null;
+                for (const pCode of preferredOrder) {
+                    const cand = opts.find(o => o.dataset.method === pCode && !o.classList.contains('is-disabled'));
+                    if (cand) {
+                        nextOpt = cand;
+                        break;
+                    }
+                }
+                if (!nextOpt) {
+                    nextOpt = opts.find(o => !o.classList.contains('is-disabled')) || null;
+                }
+                if (nextOpt) {
+                    selectPayment(nextOpt.dataset.method, nextOpt);
+                    showToast(`⚠️ ${reasonMsg} Switched to ${nextOpt.querySelector('.label')?.textContent || nextOpt.dataset.method}.`, 'warning', 4500);
+                } else {
+                    opts.forEach(o => o.classList.remove('selected'));
+                    selectedPaymentName.textContent = 'No method available';
+                    placeOrderBtn.disabled = true;
+                    showToast(`⚠️ ${reasonMsg}`, 'error', 4500);
+                }
+            } else {
+                if (unifiedItems.length > 0 && !(liveHealth && (liveHealth.maintenance_mode || availCount === 0))) {
+                    placeOrderBtn.disabled = false;
+                }
+                renderPaymentDetail(selectedMethod);
+            }
+            updatePlaceOrderButtonText();
+        }
+
+        async function refreshPaymentMethods(trigger = 'auto') {
+            const seq = ++paymentMethodsReqSeq;
+            const refreshBtn = document.getElementById('refreshPaymentMethodsBtn');
+            if (refreshBtn && trigger === 'manual') {
+                refreshBtn.classList.add('is-spinning');
+            }
+
+            const params = new URLSearchParams({
+                amount: getTotal().toFixed(2),
+                currency: 'INR',
+                pincode: (document.getElementById('pincode')?.value || '').trim(),
+                service_type: 'grocery',
+                shipping_state: 'standard',
+                is_guest: KSR_IS_GUEST ? '1' : '0',
+                only_available: '0',
+            });
+
+            const endpoints = [
+                `/api/payment/methods.php?${params.toString()}`,
+                `api/payment/methods.php?${params.toString()}`
+            ];
+
+            for (const ep of endpoints) {
+                try {
+                    const res = await fetch(ep, {
+                        method: 'GET',
+                        cache: 'no-store',
+                        credentials: 'same-origin',
+                        headers: { 'Accept': 'application/json' }
+                    });
+                    if (!res.ok) continue;
+                    const data = await res.json();
+                    if (seq !== paymentMethodsReqSeq) return;
+                    if (data && data.success) {
+                        applyLivePaymentMethodsUI(data);
+                        break;
+                    }
+                } catch (_) {}
+            }
+
+            if (refreshBtn) {
+                refreshBtn.classList.remove('is-spinning');
+            }
+        }
+
+        function schedulePaymentMethodsRefresh(delayMs = 250) {
+            clearTimeout(paymentMethodsDebounceTimer);
+            paymentMethodsDebounceTimer = setTimeout(() => {
+                refreshPaymentMethods('debounced');
+            }, delayMs);
         }
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -2526,12 +3070,15 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
         function getUpiAppDeepLink(method, amount) {
             const amtStr = Number(amount).toFixed(2);
-            const pa = (typeof APP_UPI_IDS !== 'undefined' && APP_UPI_IDS[method]) ? APP_UPI_IDS[method] : (typeof UPI_ID !== 'undefined' ? UPI_ID : 'jyampallepparathod-1@oksbi');
-            const pn = encodeURIComponent('KSR GURU JI');
+            const pa = (typeof APP_UPI_IDS !== 'undefined' && APP_UPI_IDS[method]) ? APP_UPI_IDS[method] : (typeof UPI_ID !== 'undefined' ? UPI_ID : '');
+            if (!pa) {
+                return '';
+            }
+            const pn = encodeURIComponent(typeof UPI_MERCHANT_NAME !== 'undefined' && UPI_MERCHANT_NAME ? UPI_MERCHANT_NAME : 'KSR GURU JI');
             const tn = encodeURIComponent('KSR Order Payment');
             const tr = encodeURIComponent('KSR' + Date.now().toString().slice(-8));
             const mc = '5411'; // Retail & Grocery
-            const genericUpi = `upi://pay?pa=${pa}&pn=${pn}&am=${amtStr}&cu=INR&tn=${tn}&tr=${tr}`;
+            const genericUpi = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${pn}&am=${amtStr}&cu=INR&tn=${tn}&tr=${tr}`;
             const isAndroid = /Android/i.test(navigator.userAgent);
             const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -2576,6 +3123,26 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         function renderPaymentDetail(method) {
             const total = getTotal();
+            const liveEval = getEvaluatedMethod(method);
+            let liveConditionHtml = '';
+            if (liveEval) {
+                if (!liveEval.available) {
+                    liveConditionHtml = `
+                        <div class="pm-detail-alert pm-detail-alert--error">
+                            <i class="fas fa-ban" style="margin-top:2px;flex-shrink:0;"></i>
+                            <div><strong>Unavailable:</strong> ${escapeHtml(liveEval.reason || liveEval.condition_message || 'This payment method is currently unavailable.')}</div>
+                        </div>
+                    `;
+                } else if (liveEval.condition_message) {
+                    const alertCls = liveEval.gateway_mode === 'test' ? 'pm-detail-alert--warning' : 'pm-detail-alert--info';
+                    liveConditionHtml = `
+                        <div class="pm-detail-alert ${alertCls}">
+                            <i class="fas fa-info-circle" style="margin-top:2px;flex-shrink:0;"></i>
+                            <div>${escapeHtml(liveEval.condition_message)}${liveEval.gateway_mode === 'test' ? ' <strong>(Test Mode)</strong>' : ''}</div>
+                        </div>
+                    `;
+                }
+            }
 
             // Shared Amount to Pay Card
             const amountStrip = `
@@ -2592,7 +3159,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             `;
 
             // Collapsible Merchant UPI IDs (Hidden by default, shown on click)
-            const merchantAccounts = `
+            const merchantAccounts = MERCHANT_UPI_ACCOUNTS.length ? `
                 <div style="margin: 12px 0 6px 0;">
                     <button type="button" id="merchantUpiToggle" onclick="toggleMerchantUpiDisplay()" style="width: 100%; display: flex; align-items: center; justify-content: space-between; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; font-size: 0.82rem; font-weight: 700; color: #334155; cursor: pointer; transition: all 0.2s;">
                         <span style="display: flex; align-items: center; gap: 8px;">
@@ -2621,7 +3188,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         </div>
                     </div>
                 </div>
-            `;
+            ` : '';
 
             if (method === 'cod') {
                 detailTitle.innerHTML = `<i class="fas fa-hand-holding-usd" style="color: #f59e0b;"></i> Cash on Delivery`;
@@ -2631,6 +3198,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                             <i class="fas fa-hand-holding-usd"></i>
                         </div>
                         <p class="pd-blurb">Pay in cash at your doorstep when your order arrives. Please keep exact change ready.</p>
+                        ${liveConditionHtml}
                         ${amountStrip}
                         <div class="cod-warning" style="margin-top: 8px; padding: 10px 14px; background: #fff8e6; border-left: 4px solid #f59e0b; border-radius: 8px; font-size: 0.82rem; color: #78350f;">
                             <i class="fas fa-truck" style="margin-right: 4px;"></i> <strong>Delivery within 45 minutes!</strong>
@@ -2646,44 +3214,50 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
             if (method === 'bank_transfer') {
                 detailTitle.innerHTML = `<i class="fas fa-university" style="color: #0284c7;"></i> Bank Transfer (NEFT / IMPS)`;
-                detailContent.innerHTML = `
-                    <div class="pd-panel">
-                        <div class="pd-icon" style="color: #0284c7;">
-                            <i class="fas fa-university"></i>
-                        </div>
-                        <p class="pd-blurb">Transfer directly to our official State Bank of India account via NEFT, IMPS, or NetBanking.</p>
-                        ${amountStrip}
+                const bankInfoBlock = BANK_DETAILS.configured ? `
                         <div style="background:#f8fafc; border:1.5px solid #bae6fd; border-radius:12px; padding:14px; margin:12px 0; text-align:left;">
                             <div style="font-weight:700; color:#0369a1; margin-bottom:10px; font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                                <i class="fas fa-landmark" style="color:#0284c7;"></i> Official SBI Account Details
+                                <i class="fas fa-landmark" style="color:#0284c7;"></i> Verified Merchant Account Details
                             </div>
                             <div style="display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #e2e8f0; font-size:0.86rem;">
                                 <span style="color:#64748b;">Account Holder</span>
-                                <strong style="color:#0f172a;">${BANK_DETAILS.accountName}</strong>
+                                <strong style="color:#0f172a;">${escapeHtml(BANK_DETAILS.accountName)}</strong>
                             </div>
                             <div style="display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #e2e8f0; font-size:0.86rem;">
                                 <span style="color:#64748b;">Bank Name</span>
-                                <strong style="color:#0f172a;">${BANK_DETAILS.bankName}</strong>
+                                <strong style="color:#0f172a;">${escapeHtml(BANK_DETAILS.bankName)}</strong>
                             </div>
                             <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid #e2e8f0; font-size:0.86rem;">
                                 <span style="color:#64748b;">Account Number</span>
                                 <div style="display:flex; align-items:center; gap:6px;">
-                                    <strong style="color:#0f172a; font-family:monospace; font-size:0.95rem; letter-spacing:0.5px;">${BANK_DETAILS.accountNumber}</strong>
-                                    <button type="button" onclick="navigator.clipboard.writeText('${BANK_DETAILS.accountNumber}'); showToast('Account number copied!', 'success');" style="padding:3px 8px; border:1px solid #bae6fd; background:#f0f9ff; color:#0284c7; border-radius:6px; font-size:0.75rem; cursor:pointer;"><i class="fas fa-copy"></i> Copy</button>
+                                    <strong style="color:#0f172a; font-family:monospace; font-size:0.95rem; letter-spacing:0.5px;">${escapeHtml(BANK_DETAILS.accountNumber)}</strong>
+                                    <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(BANK_DETAILS.accountNumber)}'); showToast('Account number copied!', 'success');" style="padding:3px 8px; border:1px solid #bae6fd; background:#f0f9ff; color:#0284c7; border-radius:6px; font-size:0.75rem; cursor:pointer;"><i class="fas fa-copy"></i> Copy</button>
                                 </div>
                             </div>
                             <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid #e2e8f0; font-size:0.86rem;">
                                 <span style="color:#64748b;">IFSC Code</span>
                                 <div style="display:flex; align-items:center; gap:6px;">
-                                    <strong style="color:#0f172a; font-family:monospace; font-size:0.95rem; letter-spacing:0.5px;">${BANK_DETAILS.ifsc}</strong>
-                                    <button type="button" onclick="navigator.clipboard.writeText('${BANK_DETAILS.ifsc}'); showToast('IFSC copied!', 'success');" style="padding:3px 8px; border:1px solid #bae6fd; background:#f0f9ff; color:#0284c7; border-radius:6px; font-size:0.75rem; cursor:pointer;"><i class="fas fa-copy"></i> Copy</button>
+                                    <strong style="color:#0f172a; font-family:monospace; font-size:0.95rem; letter-spacing:0.5px;">${escapeHtml(BANK_DETAILS.ifsc)}</strong>
+                                    <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(BANK_DETAILS.ifsc)}'); showToast('IFSC copied!', 'success');" style="padding:3px 8px; border:1px solid #bae6fd; background:#f0f9ff; color:#0284c7; border-radius:6px; font-size:0.75rem; cursor:pointer;"><i class="fas fa-copy"></i> Copy</button>
                                 </div>
                             </div>
                             <div style="display:flex; justify-content:space-between; padding:7px 0; font-size:0.86rem;">
                                 <span style="color:#64748b;">Account Type</span>
-                                <strong style="color:#0f172a;">${BANK_DETAILS.accountType}</strong>
+                                <strong style="color:#0f172a;">${escapeHtml(BANK_DETAILS.accountType)}</strong>
                             </div>
+                        </div>` : `
+                        <div style="background:#fffbeb; border:1.5px solid #fde68a; border-radius:12px; padding:14px; margin:12px 0; text-align:left; font-size:0.86rem; color:#92400e;">
+                            Merchant bank account details are currently being configured. Please choose UPI or Cash on Delivery, or contact support.
+                        </div>`;
+                detailContent.innerHTML = `
+                    <div class="pd-panel">
+                        <div class="pd-icon" style="color: #0284c7;">
+                            <i class="fas fa-university"></i>
                         </div>
+                        <p class="pd-blurb">Transfer directly to our verified merchant bank account via NEFT, IMPS, or NetBanking.</p>
+                        ${liveConditionHtml}
+                        ${amountStrip}
+                        ${bankInfoBlock}
 
                         <div style="margin: 12px 0; text-align:left;">
                             <label for="bankUtrInput" style="display:block; font-size:0.82rem; font-weight:700; color:#334155; margin-bottom:6px;">
@@ -2696,7 +3270,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     </div>
                 `;
                 detailPanel.classList.add('active');
-                selectedPaymentName.textContent = 'Bank Transfer (SBI)';
+                selectedPaymentName.textContent = 'Bank Transfer';
                 return;
             }
 
@@ -2755,7 +3329,8 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
             const info = meta[method] || meta.upi;
             const appDeepLink = getUpiAppDeepLink(method, total);
-            const qrImageUrl = '/images/ksr_upi_qr.png';
+            const fallbackPayUri = UPI_ID ? `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(UPI_MERCHANT_NAME || 'KSR GURU JI')}&am=${Number(total).toFixed(2)}&cu=INR` : '';
+            const qrImageUrl = UPI_QR_IMAGE ? UPI_QR_IMAGE : (fallbackPayUri ? `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(fallbackPayUri)}` : '');
             const specificUpiId = APP_UPI_IDS[method] || '';
 
             // Individual UPI ID copy banner for specific methods
@@ -2775,7 +3350,13 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             }
 
             let appButtonHtml = '';
-            if (method === 'upi') {
+            if (!appDeepLink && !qrImageUrl) {
+                appButtonHtml = `
+                    <div style="margin: 12px 0; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:12px; font-size:0.84rem; color:#92400e;">
+                        Direct merchant UPI is currently pending configuration. Please click <strong>Place Order</strong> to pay via Razorpay or select <strong>Cash on Delivery</strong>.
+                    </div>
+                `;
+            } else if (method === 'upi') {
                 const gpayLink = getUpiAppDeepLink('gpay', total);
                 const phonepeLink = getUpiAppDeepLink('phonepe', total);
                 const paytmLink = getUpiAppDeepLink('paytm', total);
@@ -2810,7 +3391,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                             </button>
                             <div id="desktopUpiQrWrap" style="display: none; margin-top: 10px; flex-direction: column; align-items: center;">
                                 <div style="padding: 6px; background: #fff; border: 1.5px solid #0f7b3a; border-radius: 12px; box-shadow: 0 4px 12px rgba(15,123,58,0.12);">
-                                    <img src="${qrImageUrl}" alt="Scan UPI QR" style="width: 150px; height: 150px; object-fit: contain; border-radius: 8px; display: block;" onerror="if(this.src.indexOf('../images')===-1){this.src='../images/ksr_upi_qr.png';}">
+                                    <img src="${qrImageUrl}" alt="Scan UPI QR" style="width: 150px; height: 150px; object-fit: contain; border-radius: 8px; display: block;" onerror="this.style.display='none';">
                                 </div>
                                 <div style="font-size: 0.74rem; color: #64748b; margin-top: 6px; font-weight: 600;">Scan with Google Pay, PhonePe, Paytm, or any UPI app</div>
                             </div>
@@ -2824,7 +3405,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 appButtonHtml = `
                     <div style="display: flex; flex-direction: column; align-items: center; margin: 12px 0;">
                         <div style="padding: 8px; background: #fff; border: 2px solid #0f7b3a; border-radius: 16px; box-shadow: 0 4px 16px rgba(15,123,58,0.16);">
-                            <img src="${qrImageUrl}" alt="Scan UPI QR Code" style="width: 180px; height: 180px; object-fit: contain; border-radius: 10px; display: block;" onerror="if(this.src.indexOf('../images')===-1){this.src='../images/ksr_upi_qr.png';}">
+                            <img src="${qrImageUrl}" alt="Scan UPI QR Code" style="width: 180px; height: 180px; object-fit: contain; border-radius: 10px; display: block;" onerror="this.style.display='none';">
                         </div>
                         <div style="font-size: 0.85rem; font-weight: 700; color: #0f172a; margin-top: 8px;">
                             Scan &amp; Pay using any UPI App
@@ -2881,6 +3462,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     </div>
                     <h4 style="margin: 4px 0 6px 0; font-size: 1.05rem; font-weight: 700; color: #0f172a;">${escapeHtml(info.title)}</h4>
                     <p class="pd-blurb" style="margin: 0 0 10px 0; font-size: 0.85rem; color: #64748b;">${escapeHtml(info.blurb)}</p>
+                    ${liveConditionHtml}
                     
                     <div class="pd-brands" style="display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 1.4rem; color: #64748b; margin: 6px 0 12px 0;">
                         <i class="fab fa-google-pay" title="Google Pay" style="color: #4285f4;"></i>
@@ -2914,12 +3496,16 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         }
 
         function selectPayment(method, element) {
-            paymentOptions.forEach(el => el.classList.remove('selected'));
-            if (element) {
-                element.classList.add('selected');
-            } else {
-                const el = document.querySelector(`.payment-option[data-method="${method}"]`);
-                if (el) el.classList.add('selected');
+            const targetEl = element || document.querySelector(`#paymentGrid .payment-option[data-method="${method}"]`);
+            if (targetEl && targetEl.classList.contains('is-disabled')) {
+                const liveEval = getEvaluatedMethod(method);
+                const msg = (liveEval && liveEval.reason) || 'This payment method is currently unavailable.';
+                showToast(`⚠️ ${msg}`, 'warning', 4000);
+                return;
+            }
+            getPaymentOptionElements().forEach(el => el.classList.remove('selected'));
+            if (targetEl) {
+                targetEl.classList.add('selected');
             }
             selectedMethod = method;
             renderPaymentDetail(method);
@@ -3008,9 +3594,13 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         //  CLEAR ALL CARTS (client-side)
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         function clearAllCarts() {
+            if (window.KSRCart && typeof window.KSRCart.clearLocalStores === 'function') {
+                window.KSRCart.clearLocalStores();
+            }
             for (let store of Object.values(STORES)) {
                 localStorage.removeItem(store.key);
             }
+            localStorage.removeItem('graincompactCart');
             localStorage.removeItem('ksrCart');
         }
 
@@ -3228,7 +3818,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
             // Safe QR Code Canvas Extraction
             let qrCanvasData = null;
-            const qrDomImg = document.querySelector('img[src*="ksr_upi_qr"]') || document.querySelector('img[alt*="UPI QR"]');
+            const qrDomImg = document.querySelector('img[alt*="UPI QR"]');
             if (qrDomImg && qrDomImg.complete && qrDomImg.naturalWidth > 0) {
                 try {
                     const qrC = document.createElement('canvas');
@@ -3332,6 +3922,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         //  PLACE ORDER – Sends data to backend via AJAX
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         async function placeOrder() {
+            if (placeOrderInFlight) return;
             if (unifiedItems.length === 0) {
                 showToast('Your cart is empty. Add items before checkout.', 'error');
                 return;
@@ -3341,11 +3932,17 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 return;
             }
             let total = getTotal();
+            const selectedEval = getEvaluatedMethod(selectedMethod);
+            if (selectedEval && !selectedEval.available) {
+                showToast(selectedEval.reason || 'Selected payment method is currently unavailable. Please choose another method.', 'error', 5000);
+                return;
+            }
             if (selectedMethod === 'cod' && total > COD_LIMIT) {
                 showToast(`Cash on Delivery available only for orders up to ${formatINR(COD_LIMIT)}. Your total is ${formatINR(total)}.`,
                     'error');
                 return;
             }
+            placeOrderInFlight = true;
             placeOrderBtn.disabled = true;
             const originalHTML = placeOrderBtn.innerHTML;
             placeOrderBtn.innerHTML = '<span class="spinner"></span> Placing Order...';
@@ -3374,8 +3971,9 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     name: i.name,
                     price: i.price,
                     qty: i.quantity,
-                    store: i.storeName,
+                    store: i.sourceKey === 'session' ? ((i.originalRef && i.originalRef.store) ? i.originalRef.store : i.storeName) : i.storeName,
                     id: i.id,
+                    product_id: i.sourceKey === 'session' ? (i.originalRef.product_id || i.originalRef.id) : (i.productId || undefined),
                     variant: i.originalRef ? i.originalRef.variant || '' : '',
                     description: i.originalRef ? i.originalRef.description || '' : ''
                 })),
@@ -3424,11 +4022,15 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     showToast('❌ Connection error: ' + errMsg + '. Please verify your connection and try again.', 'error', 8000);
                     placeOrderBtn.disabled = false;
                     placeOrderBtn.innerHTML = originalHTML;
+                    placeOrderInFlight = false;
                     return;
                 }
 
                 const result = postRes.data;
                 const checkoutEndpoint = postRes.endpoint;
+                if (result.clear_cart === true) {
+                    clearAllCarts();
+                }
 
                 if (result.success) {
                     const orderNo = result.order_number;
@@ -3598,6 +4200,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         'info', 5000);
 
                     // ── Clear client-side carts & rotate idempotency key ──
+                    hideUnavailableBanner();
                     clearAllCarts();
                     appliedCoupon = null;
                     checkoutIdempotencyKey = generateIdempotencyKey();
@@ -3627,9 +4230,18 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     showToast(`✅ Order ${orderNo} placed successfully!`, 'success', 3000);
 
                 } else {
-                    // Show errors
-                    const errors = result.errors || ['Something went wrong.'];
-                    showToast('❌ ' + errors.join(' '), 'error');
+                    placeOrderInFlight = false;
+                    // ── Per-item unavailability handling (inline, non-blocking) ──
+                    // Keep customer on checkout.php with ALL available products intact
+                    // and explicit Remove / Accept Updated Price or Qty actions.
+                    if (result.error_type === 'unavailable_items' && Array.isArray(result.unavailable_items) && result.unavailable_items.length) {
+                        renderUnavailableBanner(result.unavailable_items);
+                        showToast('Some items need attention. Review the highlighted summary box to continue checkout.', 'error', 6000);
+                    } else {
+                        // Show errors
+                        const errors = result.errors || ['Something went wrong.'];
+                        showToast('❌ ' + errors.join(' '), 'error');
+                    }
                 }
             } catch (err) {
                 const msg = err && err.message ? err.message : String(err);
@@ -3642,6 +4254,333 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
             placeOrderBtn.disabled = false;
             placeOrderBtn.innerHTML = originalHTML;
+            placeOrderInFlight = false;
+        }
+
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        //  INLINE UNAVAILABLE-ITEM RECONCILIATION UX
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        let pendingUnavailableItems = [];
+
+        function hideUnavailableBanner() {
+            pendingUnavailableItems = [];
+            const banner = document.getElementById('checkoutUnavailableBanner');
+            if (banner) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+            }
+        }
+
+        function reasonBadgeMeta(u) {
+            const code = String((u && u.reason_code) || '').toLowerCase();
+            if (code === 'price_changed') {
+                return {
+                    label: 'Price Updated',
+                    bg: '#fef3c7',
+                    fg: '#92400e',
+                    border: '#fcd34d'
+                };
+            }
+            if (code === 'quantity_exceeds_stock') {
+                const availQty = Number(u.available_quantity);
+                return availQty > 0 ?
+                    {
+                        label: `Only ${availQty} Left`,
+                        bg: '#fef3c7',
+                        fg: '#92400e',
+                        border: '#fcd34d'
+                    } :
+                    {
+                        label: 'Out of Stock',
+                        bg: '#fee2e2',
+                        fg: '#991b1b',
+                        border: '#fca5a5'
+                    };
+            }
+            if (code === 'out_of_stock') {
+                return {
+                    label: 'Out of Stock',
+                    bg: '#fee2e2',
+                    fg: '#991b1b',
+                    border: '#fca5a5'
+                };
+            }
+            if (code === 'disabled') {
+                return {
+                    label: 'Temporarily Disabled',
+                    bg: '#fee2e2',
+                    fg: '#991b1b',
+                    border: '#fca5a5'
+                };
+            }
+            if (code === 'not_listed') {
+                return {
+                    label: 'Not Listed',
+                    bg: '#fee2e2',
+                    fg: '#991b1b',
+                    border: '#fca5a5'
+                };
+            }
+            return {
+                label: 'Needs Review',
+                bg: '#ffedd5',
+                fg: '#9a3412',
+                border: '#fdba74'
+            };
+        }
+
+        function findUnifiedItemIndexForUnavailable(u) {
+            const uId = String((u && u.id) || '').trim();
+            const uBase = String((u && u.clean_id) || uId.split(':')[0] || '').trim();
+            const uNameClean = normalizeCartItemName(u && u.name);
+
+            let idx = unifiedItems.findIndex(it => String(it.id || '').trim() === uId);
+            if (idx !== -1) return idx;
+
+            if (uBase !== '') {
+                idx = unifiedItems.findIndex(it => {
+                    const itBase = String(it.id || '').split(':')[0].trim();
+                    if (itBase !== uBase) return false;
+                    return !uNameClean || normalizeCartItemName(it.name) === uNameClean;
+                });
+                if (idx !== -1) return idx;
+            }
+
+            if (uNameClean !== '') {
+                idx = unifiedItems.findIndex(it => normalizeCartItemName(it.name) === uNameClean);
+            }
+            return idx;
+        }
+
+        function renderUnavailableBanner(unavailableList) {
+            const banner = document.getElementById('checkoutUnavailableBanner');
+            if (!banner) return;
+            pendingUnavailableItems = Array.isArray(unavailableList) ? unavailableList.slice() : [];
+            if (pendingUnavailableItems.length === 0) {
+                hideUnavailableBanner();
+                return;
+            }
+
+            const rowsHtml = pendingUnavailableItems.map((u, idx) => {
+                const meta = reasonBadgeMeta(u);
+                const code = String(u.reason_code || '').toLowerCase();
+                const newPrice = Number(u.new_price);
+                const availQty = Number(u.available_quantity);
+
+                let actionBtns = '';
+                if (code === 'price_changed' && Number.isFinite(newPrice) && newPrice > 0) {
+                    actionBtns += `<button type="button" data-unavail-action="accept_price" data-unavail-idx="${idx}" style="padding:5px 10px;border-radius:8px;border:none;background:#0f7b3a;color:#fff;font-size:0.74rem;font-weight:700;cursor:pointer;">Accept ₹${newPrice.toFixed(2)}</button>`;
+                } else if (code === 'quantity_exceeds_stock' && Number.isFinite(availQty) && availQty > 0) {
+                    actionBtns += `<button type="button" data-unavail-action="accept_qty" data-unavail-idx="${idx}" style="padding:5px 10px;border-radius:8px;border:none;background:#d97706;color:#fff;font-size:0.74rem;font-weight:700;cursor:pointer;">Use Available (${availQty})</button>`;
+                }
+                actionBtns += `<button type="button" data-unavail-action="remove" data-unavail-idx="${idx}" style="padding:5px 10px;border-radius:8px;border:1px solid #fca5a5;background:#fff;color:#b91c1c;font-size:0.74rem;font-weight:700;cursor:pointer;">Remove</button>`;
+
+                return `
+                    <div style="background:#fff;border:1px solid #fed7aa;border-radius:10px;padding:9px 11px;margin-top:8px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                            <strong style="font-size:0.84rem;color:#1e293b;">${escapeHtml(u.name || 'Item')} × ${parseInt(u.qty, 10) || 1}</strong>
+                            <span style="font-size:0.7rem;font-weight:700;padding:2px 8px;border-radius:999px;background:${meta.bg};color:${meta.fg};border:1px solid ${meta.border};">${escapeHtml(meta.label)}</span>
+                        </div>
+                        <div style="font-size:0.77rem;color:#64748b;margin-top:4px;line-height:1.4;">${escapeHtml(u.reason || 'Please update or remove this item.')}</div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">${actionBtns}</div>
+                    </div>
+                `;
+            }).join('');
+
+            const fixAllHtml = pendingUnavailableItems.length > 1 ?
+                `<button type="button" data-unavail-action="fix_all" style="margin-top:10px;width:100%;padding:8px 12px;border-radius:9px;border:none;background:#c2410c;color:#fff;font-size:0.78rem;font-weight:700;cursor:pointer;">Accept Available Updates &amp; Remove Unavailable</button>` :
+                '';
+
+            banner.innerHTML = `
+                <div style="display:flex;align-items:flex-start;gap:8px;">
+                    <i class="fas fa-exclamation-triangle" style="color:#ea580c;margin-top:2px;flex-shrink:0;"></i>
+                    <div style="flex:1;min-width:0;">
+                        <div style="font-weight:800;font-size:0.85rem;color:#9a3412;">Action needed for ${pendingUnavailableItems.length} item${pendingUnavailableItems.length > 1 ? 's' : ''}</div>
+                        <div style="font-size:0.76rem;color:#7c2d12;margin-top:2px;">Your other available items are intact. Update or remove affected items below to finish checkout.</div>
+                    </div>
+                </div>
+                ${rowsHtml}
+                ${fixAllHtml}
+            `;
+            banner.style.display = 'block';
+            try {
+                banner.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'nearest'
+                });
+            } catch (_) {}
+        }
+
+        function mutateLocalStoreEntry(sourceKey, targetItem, mode, nextVal) {
+            if (!sourceKey || sourceKey === 'session') return;
+            try {
+                const raw = localStorage.getItem(sourceKey);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) return;
+                const tId = String((targetItem && targetItem.id) || '').trim();
+                const tClean = normalizeCartItemName(targetItem && targetItem.name);
+                const nextArr = parsed.flatMap(entry => {
+                    if (!entry || typeof entry !== 'object') return [];
+                    const eId = String(entry.id ?? entry.productId ?? entry.variantId ?? '').trim();
+                    const eClean = normalizeCartItemName(entry.name || entry.name_en || entry.displayName || entry.nameEn);
+                    const isMatch = (tId !== '' && eId === tId) || (tClean !== '' && eClean !== '' && eClean === tClean);
+                    if (!isMatch) return [entry];
+                    if (mode === 'remove') return [];
+                    if (mode === 'accept_price') {
+                        entry.price = nextVal;
+                        if ('unitPrice' in entry) entry.unitPrice = nextVal;
+                        if ('variantPrice' in entry) entry.variantPrice = nextVal;
+                        return [entry];
+                    }
+                    if (mode === 'accept_qty') {
+                        entry.quantity = nextVal;
+                        entry.qty = nextVal;
+                        return [entry];
+                    }
+                    return [entry];
+                });
+                if (nextArr.length === 0) {
+                    localStorage.removeItem(sourceKey);
+                } else {
+                    localStorage.setItem(sourceKey, JSON.stringify(nextArr));
+                }
+            } catch (e) {
+                console.warn('mutateLocalStoreEntry warning:', e);
+            }
+        }
+
+        async function applyUnavailableResolutions(indicesToResolve, forcedMode = null) {
+            const removeIds = [];
+            const quantityUpdates = [];
+            const priceUpdates = [];
+            const resolvedSet = new Set();
+
+            indicesToResolve.forEach(idx => {
+                const u = pendingUnavailableItems[idx];
+                if (!u) return;
+                const code = String(u.reason_code || '').toLowerCase();
+                let mode = forcedMode;
+                if (!mode) {
+                    if (code === 'price_changed' && Number.isFinite(Number(u.new_price)) && Number(u.new_price) > 0) {
+                        mode = 'accept_price';
+                    } else if (code === 'quantity_exceeds_stock' && Number(u.available_quantity) > 0) {
+                        mode = 'accept_qty';
+                    } else {
+                        mode = 'remove';
+                    }
+                }
+
+                const matchIdx = findUnifiedItemIndexForUnavailable(u);
+                if (matchIdx !== -1) {
+                    const item = unifiedItems[matchIdx];
+                    const sessionKey = (item.originalRef && (item.originalRef.id || item.originalRef.product_id)) ?
+                        String(item.originalRef.id || item.originalRef.product_id) :
+                        String(item.id);
+
+                    if (mode === 'accept_price') {
+                        const np = Number(u.new_price);
+                        if (Number.isFinite(np) && np > 0) {
+                            item.price = np;
+                            if (item.originalRef) item.originalRef.price = np;
+                            if (item.sourceKey === 'session') {
+                                priceUpdates.push({
+                                    id: sessionKey,
+                                    price: np
+                                });
+                            } else {
+                                mutateLocalStoreEntry(item.sourceKey, item, 'accept_price', np);
+                            }
+                        }
+                    } else if (mode === 'accept_qty') {
+                        const nq = parseInt(u.available_quantity, 10);
+                        if (Number.isFinite(nq) && nq > 0) {
+                            item.quantity = nq;
+                            if (item.originalRef) {
+                                item.originalRef.qty = nq;
+                                item.originalRef.quantity = nq;
+                            }
+                            if (item.sourceKey === 'session') {
+                                quantityUpdates.push({
+                                    id: sessionKey,
+                                    qty: nq
+                                });
+                            } else {
+                                mutateLocalStoreEntry(item.sourceKey, item, 'accept_qty', nq);
+                            }
+                        }
+                    } else {
+                        unifiedItems.splice(matchIdx, 1);
+                        if (window.KSRCart && typeof window.KSRCart.pruneLocalStores === 'function') {
+                            window.KSRCart.pruneLocalStores(item.id, item.name);
+                        }
+                        mutateLocalStoreEntry(item.sourceKey, item, 'remove', 0);
+                        if (item.sourceKey === 'session') {
+                            removeIds.push(sessionKey);
+                            const sIdx = sessionCartItems.findIndex(s => String(s.id || s.product_id) === sessionKey);
+                            if (sIdx !== -1) sessionCartItems.splice(sIdx, 1);
+                        }
+                    }
+                } else if (mode === 'remove') {
+                    if (window.KSRCart && typeof window.KSRCart.pruneLocalStores === 'function') {
+                        window.KSRCart.pruneLocalStores(u.id, u.name);
+                    }
+                    removeIds.push(String(u.id));
+                }
+
+                resolvedSet.add(idx);
+            });
+
+            pendingUnavailableItems = pendingUnavailableItems.filter((_, idx) => !resolvedSet.has(idx));
+            renderUnavailableBanner(pendingUnavailableItems);
+
+            subtotal = unifiedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
+            checkoutIdempotencyKey = generateIdempotencyKey();
+            updateSummary();
+            renderPaymentDetail(selectedMethod);
+
+            if (removeIds.length || quantityUpdates.length || priceUpdates.length) {
+                const updateForm = new FormData();
+                updateForm.append('action', 'reconcile_unavailable');
+                updateForm.append('csrf_token', KSR_CSRF_TOKEN);
+                updateForm.append('remove_ids', JSON.stringify([...new Set(removeIds)]));
+                updateForm.append('quantity_updates', JSON.stringify(quantityUpdates));
+                updateForm.append('price_updates', JSON.stringify(priceUpdates));
+                try {
+                    const recRes = await postToCheckoutEndpoint(updateForm);
+                    if (recRes.ok && recRes.data && recRes.data.success && window.KSRCart && typeof window.KSRCart.syncBadges === 'function') {
+                        window.KSRCart.syncBadges(recRes.data.cartCount, recRes.data.cart);
+                    }
+                } catch (reconcileError) {
+                    console.warn('Cart reconciliation request failed:', reconcileError);
+                }
+            }
+
+            showToast(
+                pendingUnavailableItems.length === 0 ?
+                '✅ Cart updated! You can place your order now.' :
+                'Cart item updated.',
+                'success',
+                3000
+            );
+        }
+
+        const unavailableBannerEl = document.getElementById('checkoutUnavailableBanner');
+        if (unavailableBannerEl && !unavailableBannerEl._hasActionHandler) {
+            unavailableBannerEl._hasActionHandler = true;
+            unavailableBannerEl.addEventListener('click', function(e) {
+                const btn = e.target.closest('button[data-unavail-action]');
+                if (!btn) return;
+                const action = btn.getAttribute('data-unavail-action');
+                if (action === 'fix_all') {
+                    applyUnavailableResolutions(pendingUnavailableItems.map((_, idx) => idx), null);
+                    return;
+                }
+                const idx = parseInt(btn.getAttribute('data-unavail-idx') || '-1', 10);
+                if (idx >= 0 && idx < pendingUnavailableItems.length) {
+                    applyUnavailableResolutions([idx], action);
+                }
+            });
         }
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -3762,6 +4701,18 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     message: 'Waiting for payment confirmation...',
                     progress: '45%'
                 },
+                upi_awaiting: {
+                    icon: '⏳',
+                    title: 'Awaiting UPI Confirmation',
+                    message: 'Checking UPI payment status with server...',
+                    progress: '55%'
+                },
+                upi_pending_verification: {
+                    icon: '🔍',
+                    title: 'Verifying UPI Reference',
+                    message: 'Your UPI payment is pending verification...',
+                    progress: '65%'
+                },
                 processing: {
                     icon: '🔄',
                     title: 'Verifying Payment',
@@ -3851,59 +4802,86 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
          * This is what makes the checkout safe: we do NOT trust the
          * browser's Razorpay handler response on its own.
          */
+        let activeStatusOrderId = null;
+        let forceStatusCheckNow = false;
+
+        async function fetchOrderPaymentStatusOnce(orderId) {
+            const statusEndpoints = [
+                `/api/payment_status.php?order_id=${encodeURIComponent(orderId)}`,
+                `/payment_status.php?order_id=${encodeURIComponent(orderId)}`,
+                `api/payment_status.php?order_id=${encodeURIComponent(orderId)}`
+            ];
+            let response = null;
+            for (const ep of statusEndpoints) {
+                try {
+                    const r = await fetch(ep, {
+                        method: 'GET',
+                        cache: 'no-store',
+                        credentials: 'same-origin'
+                    });
+                    if (r.ok) {
+                        response = r;
+                        break;
+                    }
+                } catch (_) {}
+            }
+            if (!response) {
+                throw new Error('Payment status endpoint is unreachable.');
+            }
+            const data = await response.json();
+            if (!data.success) {
+                throw new Error(data.error || 'Unable to check payment status.');
+            }
+            return data;
+        }
+
         async function waitForPaymentConfirmation(orderId) {
             const maxAttempts = 60; // ~2 minutes at 2s intervals
+            activeStatusOrderId = orderId;
+
+            const actionsEl = document.getElementById('paymentStatusActions');
+            if (actionsEl) {
+                actionsEl.innerHTML = `<button type="button" id="manualCheckStatusBtn" style="padding:7px 14px;border-radius:20px;border:1px solid #cbd5e1;background:#fff;color:#0f7b3a;font-size:0.8rem;font-weight:700;cursor:pointer;"><i class="fas fa-sync-alt"></i> Check Status Now</button>`;
+                const chkBtn = document.getElementById('manualCheckStatusBtn');
+                if (chkBtn) {
+                    chkBtn.addEventListener('click', () => {
+                        forceStatusCheckNow = true;
+                    });
+                }
+            }
 
             for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                // Pause background polling while tab is hidden unless user requested immediate check
+                while (document.visibilityState === 'hidden' && !forceStatusCheckNow) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                }
+                forceStatusCheckNow = false;
+
                 try {
-                    let response = null;
-                    const statusEndpoints = [
-                        `/api/payment_status.php?order_id=${encodeURIComponent(orderId)}`,
-                        `/payment_status.php?order_id=${encodeURIComponent(orderId)}`,
-                        `api/payment_status.php?order_id=${encodeURIComponent(orderId)}`
-                    ];
-                    for (const ep of statusEndpoints) {
-                        try {
-                            const r = await fetch(ep, {
-                                method: 'GET',
-                                cache: 'no-store',
-                                credentials: 'same-origin'
-                            });
-                            if (r.ok) {
-                                response = r;
-                                break;
-                            }
-                        } catch (_) {}
-                    }
-                    if (!response) {
-                        throw new Error('Payment status endpoint is unreachable.');
-                    }
-
-                    const data = await response.json();
-
-                    if (!data.success) {
-                        throw new Error(data.error || 'Unable to check payment status.');
-                    }
-
+                    const data = await fetchOrderPaymentStatusOnce(orderId);
                     updatePaymentStatusUI(data);
 
-                    const status = data.payment.status;
+                    const status = String((data.payment && data.payment.status) || '').toLowerCase();
 
                     if (status === 'success') {
+                        activeStatusOrderId = null;
                         return data;
                     }
 
                     if (status === 'failed' || status === 'cancelled' || status === 'expired') {
+                        activeStatusOrderId = null;
                         throw new Error(data.message || 'Payment was not successful.');
                     }
 
                     // A sibling COD/anomalous state should end the wait too.
                     if (status === 'cod_pending' || status === 'cod_collected') {
+                        activeStatusOrderId = null;
                         return data;
                     }
 
                 } catch (error) {
                     if (attempt === maxAttempts - 1) {
+                        activeStatusOrderId = null;
                         throw error;
                     }
                 }
@@ -3911,6 +4889,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 await new Promise(resolve => setTimeout(resolve, 2000));
             }
 
+            activeStatusOrderId = null;
             throw new Error('Payment confirmation is taking longer than expected.');
         }
 
@@ -4192,6 +5171,15 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                             document.getElementById('address').classList.remove('error');
                             document.getElementById('addressError').classList.remove('show');
                         }
+                        if (data.address && data.address.postcode) {
+                            const pc = String(data.address.postcode).replace(/\D/g, '').slice(0, 6);
+                            if (pc.length === 6) {
+                                document.getElementById('pincode').value = pc;
+                                document.getElementById('pincode').classList.remove('error');
+                                document.getElementById('pincodeError').classList.remove('show');
+                                schedulePaymentMethodsRefresh(80);
+                            }
+                        }
                     } catch (e) {}
                     btn.innerHTML = original;
                     btn.disabled = false;
@@ -4207,13 +5195,46 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             }
         });
 
-        // Payment selection
-        paymentOptions.forEach(el => {
-            el.addEventListener('click', () => {
+        // Payment selection (delegated so dynamically added methods also work)
+        if (paymentGrid) {
+            paymentGrid.addEventListener('click', (e) => {
+                const el = e.target.closest('.payment-option');
+                if (!el) return;
                 const method = el.dataset.method;
                 selectPayment(method, el);
             });
+        }
+
+        // Real-time refresh triggers: pincode, manual button, focus/visibility, periodic
+        const pincodeInputEl = document.getElementById('pincode');
+        if (pincodeInputEl) {
+            pincodeInputEl.addEventListener('input', () => schedulePaymentMethodsRefresh(350));
+            pincodeInputEl.addEventListener('change', () => schedulePaymentMethodsRefresh(80));
+            pincodeInputEl.addEventListener('blur', () => schedulePaymentMethodsRefresh(80));
+        }
+
+        const refreshMethodsBtn = document.getElementById('refreshPaymentMethodsBtn');
+        if (refreshMethodsBtn) {
+            refreshMethodsBtn.addEventListener('click', () => refreshPaymentMethods('manual'));
+        }
+
+        window.addEventListener('focus', () => {
+            refreshPaymentMethods('focus');
+            if (activeStatusOrderId) forceStatusCheckNow = true;
         });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                refreshPaymentMethods('visibility');
+                if (activeStatusOrderId) forceStatusCheckNow = true;
+            }
+        });
+
+        paymentMethodsPollTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                refreshPaymentMethods('periodic');
+            }
+        }, 30000);
 
         // UTR input → update place-order button text dynamically
         document.addEventListener('input', function(e) {
@@ -4316,11 +5337,14 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
             if (unifiedItems.length === 0) placeOrderBtn.disabled = true;
 
+            refreshPaymentMethods('init');
+
         })();
     </script>
 
     <!-- ═══ Mobile Bottom Navigation ═══ -->
     <?php require_once __DIR__ . '/mobile-bottom-nav.php'; ?>
+    <script src="/assets/js/ksr-cart.js" defer></script>
     <script src="/assets/js/mobile-app.js?v=3.0" defer></script>
 </body>
 

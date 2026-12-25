@@ -15,13 +15,11 @@ WhatsApp/*.txt
 WhatsApp/storage/
 KSR Guru JI/
 node_modules/
-deploy_database.sql
-database.sql
-patient_portal.sql
-payment_lifecycle_migration.sql
-cleaning_product_image_paths.sql
+*.sql
+!ai-enterprise/schema.sql
+!admin/database/admin_rbac_schema.sql
 
-ksr_local_database.sqlite*
+*.sqlite*
 !WhatsApp/telehealth/medicine/medicines.sqlite
 *.err
 logs/

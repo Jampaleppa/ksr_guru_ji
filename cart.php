@@ -2,64 +2,70 @@
 // ============================================================
 // cart.php - Shopping Cart Page (KSR GURU JI - Premium UI)
 // ============================================================
+require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/pricing.php';
 require_once __DIR__ . '/includes/coupons.php';
+require_once __DIR__ . '/includes/cart_service.php';
 
-// Start session for cart
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+ksrEnsureSessionStarted();
+$cartPdo = null;
+try {
+    $cartPdo = getDBConnection();
+} catch (Throwable $e) {
+    $cartPdo = null;
 }
 
-// Initialize cart if not exists
+// Initialize & normalize cart
 if (!isset($_SESSION['cart']) || !is_array($_SESSION['cart'])) {
     $_SESSION['cart'] = [];
 }
-
-// Normalize every cart line to the expected shape {id, price, qty, ...}
-$_SESSION['cart'] = array_values(array_filter($_SESSION['cart'], function ($item) {
-    return is_array($item)
-        && isset($item['id'])
-        && isset($item['price'], $item['qty'])
-        && is_numeric($item['price']) && is_numeric($item['qty']);
-}));
+$_SESSION['cart'] = ksrNormalizeSessionCartLines($_SESSION['cart']);
 
 // User info
 $isLoggedIn = isset($_SESSION['user_id']);
 $userName = $isLoggedIn ? ($_SESSION['user_name'] ?? 'User') : '';
+$csrfToken = ksrCsrfToken();
 
 // Handle POST actions (form submissions for fallback when JS is off)
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $action = $_POST['action'] ?? '';
+    $postedCsrf = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+    if ($postedCsrf !== null && $postedCsrf !== '' && !ksrVerifyCsrfToken((string)$postedCsrf)) {
+        setFlash('cart_error', 'Security token expired. Please try again.');
+        header('Location: /cart.php');
+        exit;
+    }
 
     if ($action === 'update_qty' && isset($_POST['id'], $_POST['qty'])) {
-        $id = trim($_POST['id']);
+        $id = trim((string)$_POST['id']);
         $qty = (int)$_POST['qty'];
-        if ($qty <= 0) {
-            $_SESSION['cart'] = array_filter($_SESSION['cart'], fn($item) => (string)$item['id'] !== $id);
-        } else {
-            foreach ($_SESSION['cart'] as &$item) {
-                if ((string)$item['id'] === $id) {
-                    $item['qty'] = $qty;
-                    break;
-                }
+        if ($cartPdo) {
+            $upd = ksrCartUpdateItem($cartPdo, $qty <= 0 ? 'remove' : 'update', $id, $qty);
+            if (empty($upd['success']) && !empty($upd['error'])) {
+                setFlash('cart_error', (string)$upd['error']);
             }
         }
-        $_SESSION['cart'] = array_values($_SESSION['cart']);
         header('Location: /cart.php');
         exit;
     }
 
     if ($action === 'remove' && isset($_POST['id'])) {
-        $id = trim($_POST['id']);
-        $_SESSION['cart'] = array_values(array_filter($_SESSION['cart'], fn($item) => (string)$item['id'] !== $id));
+        $id = trim((string)$_POST['id']);
+        if ($cartPdo) {
+            ksrCartUpdateItem($cartPdo, 'remove', $id, 0);
+        }
         header('Location: /cart.php');
         exit;
     }
 
     if ($action === 'clear') {
-        $_SESSION['cart'] = [];
+        if ($cartPdo) {
+            ksrCartUpdateItem($cartPdo, 'clear', '', 0);
+        } else {
+            $_SESSION['cart'] = [];
+        }
         header('Location: /cart.php');
         exit;
     }
@@ -68,7 +74,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if ($action === 'apply_coupon' && isset($_POST['coupon_code'])) {
         $code = strtoupper(trim((string)$_POST['coupon_code']));
         try {
-            $couponPdo = getDBConnection();
+            $couponPdo = $cartPdo ?: getDBConnection();
             $cartSubtotal = (float)array_sum(array_map(
                 fn($item) => (float)($item['price'] ?? 0) * (int)($item['qty'] ?? 1),
                 $_SESSION['cart']
@@ -104,44 +110,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-// Calculate authoritative totals
-$cartItems = $_SESSION['cart'];
-$cartCount = array_sum(array_column($cartItems, 'qty'));
-$cartTotal = array_sum(array_map(fn($item) => (float)($item['price'] ?? 0) * (int)($item['qty'] ?? 1), $cartItems));
-$deliveryFee = ($cartTotal > 0) ? (float)KSR_DELIVERY_CHARGE : 0.0;
+$cartErrorMsg = (string)getFlash('cart_error', '');
 
-// ── Re-validate coupon discount against current cart subtotal ──
+// Calculate authoritative totals via cart_service
+$cartState = ksrCartGetState($cartPdo);
+$cartItems = $cartState['cart'];
+$cartCount = (int)$cartState['cartCount'];
+$cartTotal = (float)$cartState['cartTotal'];
+$deliveryFee = (float)$cartState['deliveryCharge'];
+$couponDiscount = (float)$cartState['discount'];
+$grandTotal = (float)$cartState['grandTotal'];
+$stockWarnings = $cartState['stock_warnings'] ?? [];
+
 $appliedCoupon = $_SESSION['applied_coupon'] ?? null;
-$couponDiscount = 0.0;
-$couponError = $_SESSION['coupon_error'] ?? '';
+$couponError = $_SESSION['coupon_error'] ?? ($cartState['coupon_error'] ?? '');
 unset($_SESSION['coupon_error']); // show once
-if ($appliedCoupon && !empty($appliedCoupon['code'])) {
-    if ($cartTotal <= 0) {
-        unset($_SESSION['applied_coupon']);
-        $appliedCoupon = null;
-    } else {
-        try {
-            $recheck = ksrValidateCoupon(
-                getDBConnection(),
-                (string)$appliedCoupon['code'],
-                (float)$cartTotal,
-                isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null
-            );
-            if ($recheck['valid'] && $recheck['coupon']) {
-                $couponDiscount = (float)$recheck['discount'];
-                $_SESSION['applied_coupon']['discount'] = $couponDiscount;
-            } else {
-                $couponError = $recheck['error'];
-                unset($_SESSION['applied_coupon']);
-                $appliedCoupon = null;
-            }
-        } catch (Throwable $e) {
-            $couponDiscount = (float)($appliedCoupon['discount'] ?? 0);
-        }
-    }
-}
-
-$grandTotal = max(0.0, $cartTotal + $deliveryFee - $couponDiscount);
 
 // Build WhatsApp text for direct order (shop + delivery)
 $waText = "Namaste KSR GURU JI! I would like to order the following items from my cart:%0A";
@@ -164,6 +147,7 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.5, user-scalable=yes" />
     <title>Your Cart (<?php echo $cartCount; ?>) · KSR GURU JI</title>
+    <meta name="description" content="Review your KSR GURU JI cart, update quantities, and check out — B2C retail and B2B wholesale." />
     <!-- PWA / WebToNative -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#0f7b3a" />
@@ -593,7 +577,7 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                     <a href="/WhatsApp/telehealth/medicine/tablet.php" class="nav-link"><i class="fa-solid fa-pills"></i> Tablets (3,689+)</a>
                     <a href="/WhatsApp/telehealth/index.php" class="nav-link"><i class="fa-solid fa-stethoscope"></i> Telehealth</a>
                     <div class="user-dropdown">
-                        <button class="user-btn"><i class="fas fa-user"></i></button>
+                        <button class="user-btn" aria-label="Account menu"><i class="fas fa-user"></i></button>
                         <div class="dropdown-content">
                             <?php if ($isLoggedIn): ?>
                                 <a href="/profile.php"><i class="fas fa-user-circle"></i> My Profile</a>
@@ -618,6 +602,8 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
         </div>
     </header>
 
+    <h1 class="visually-heading" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);border:0;">Your Cart · KSR GURU JI</h1>
+
     <div class="container" style="max-width: 1200px; margin: 0 auto; padding: 0 16px 60px;">
 
         <!-- Checkout Stepper -->
@@ -637,6 +623,19 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                 <span>Payment</span>
             </div>
         </div>
+
+        <?php if ($cartErrorMsg !== ''): ?>
+            <div style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-weight:600;">
+                ⚠️ <?= htmlspecialchars($cartErrorMsg) ?>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($stockWarnings)): ?>
+            <div style="background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:.92rem;">
+                <?php foreach ($stockWarnings as $sw): ?>
+                    <div>⚠️ <?= htmlspecialchars((string)$sw) ?></div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
 
         <?php if (empty($cartItems)): ?>
             <!-- Empty Cart View -->
@@ -760,8 +759,8 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                                             <span id="qty-<?php echo htmlspecialchars($item['id']); ?>"><?php echo $itemQty; ?></span>
                                             <button type="button" data-action="incr" data-id="<?php echo htmlspecialchars($item['id']); ?>" aria-label="Increase quantity">+</button>
                                         </div>
-                                        <button type="button" class="remove-btn" data-action="remove" data-id="<?php echo htmlspecialchars($item['id']); ?>" style="background: none; border: none; color: #94a3b8; font-size: 0.95rem; cursor: pointer; padding: 6px;" title="Remove item">
-                                            <i class="fas fa-trash-alt"></i>
+                                        <button type="button" class="remove-btn" data-action="remove" data-id="<?php echo htmlspecialchars($item['id']); ?>" aria-label="Remove item" style="background: none; border: none; color: #94a3b8; font-size: 0.95rem; cursor: pointer; padding: 6px;">
+                                            <i class="fas fa-trash-alt" aria-hidden="true"></i>
                                         </button>
                                     </div>
                                 </div>
@@ -813,13 +812,14 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                     <div style="background:#e8f5ee;border-radius:8px;padding:8px 12px;font-size:.9rem;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
                         <span>🎟️ <strong><?= htmlspecialchars($appliedCoupon['code']) ?></strong> applied</span>
                         <form method="POST" style="margin:0;">
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                             <input type="hidden" name="action" value="remove_coupon">
                             <button style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:.85rem;" type="submit">✕ Remove</button>
                         </form>
                     </div>
                     <div class="summary-row" style="color:#0f7b3a;">
                         <span>Coupon Discount</span>
-                        <span style="font-weight:700;">– ₹<?= number_format($couponDiscount, 2) ?></span>
+                        <span id="summaryDiscount" style="font-weight:700;">– ₹<?= number_format($couponDiscount, 2) ?></span>
                     </div>
                     <?php else: ?>
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:.82rem;">
@@ -827,6 +827,7 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                         <a href="/offers.php" style="color:#0f7b3a;font-weight:700;text-decoration:none;">View Offers →</a>
                     </div>
                     <form method="POST" style="display:flex;gap:8px;margin-bottom:14px;">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                         <input type="hidden" name="action" value="apply_coupon">
                         <input type="text" name="coupon_code" placeholder="Enter coupon code"
                                style="flex:1;padding:9px 12px;border:1.5px solid #ddd;border-radius:9px;font-size:.9rem;text-transform:uppercase;">
@@ -901,7 +902,45 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
         (function() {
             const cartContainer = document.getElementById('cartContainer');
             const clearCartBtn = document.getElementById('clearCartBtn');
-            const DELIVERY_CHARGE = 15.00;
+            const DELIVERY_CHARGE = <?php echo json_encode((float)KSR_DELIVERY_CHARGE); ?>;
+            let csrfToken = <?php echo json_encode($csrfToken); ?>;
+            let mutationInFlight = false;
+            const LOCAL_CART_KEYS = [
+                'ksr_air_freshener_cart', 'karavalliCartWeightExtended', 'glowCartNew',
+                'breakfastCart', 'dryfruits_cart_variants', 'graincompactCart', 'grainCompactCart',
+                'cleanHomeCart', 'coldHomeCart', 'suggestionCart', 'dishwashCart', 'healthCart',
+                'hairCart', 'homeCareCart', 'frozenCart', 'spicesCartWeight', 'stationeryCart',
+                'petCart', 'snacksCart', 'poojaCart', 'picklesCart', 'plasticsCart',
+                'pulsesCart', 'pureOilsCart', 'freshdairy_cart2', 'kitchenwareCart'
+            ];
+
+            function pruneLocalStorageItem(removedId, removedName, clearAll) {
+                if (typeof localStorage === 'undefined') return;
+                LOCAL_CART_KEYS.forEach(function(key) {
+                    try {
+                        if (clearAll) {
+                            localStorage.removeItem(key);
+                            return;
+                        }
+                        const raw = localStorage.getItem(key);
+                        if (!raw) return;
+                        const parsed = JSON.parse(raw);
+                        if (!Array.isArray(parsed)) return;
+                        const baseRemoved = String(removedId || '').split(':')[0];
+                        const filtered = parsed.filter(function(entry) {
+                            if (!entry || typeof entry !== 'object') return false;
+                            const eid = String(entry.id || entry.product_id || '');
+                            const eBase = eid.split(':')[0];
+                            if (eid === String(removedId) || (baseRemoved && eBase === baseRemoved)) return false;
+                            if (removedName && entry.name && String(entry.name).toLowerCase() === String(removedName).toLowerCase()) return false;
+                            return true;
+                        });
+                        if (filtered.length !== parsed.length) {
+                            localStorage.setItem(key, JSON.stringify(filtered));
+                        }
+                    } catch (e) {}
+                });
+            }
 
             // Toast helper
             function showToast(message, type = 'success') {
@@ -946,32 +985,42 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                 return null;
             }
 
-            // Update UI elements based on new cart array
-            function updateCartUIFromData(cart) {
-                const totalQty = cart.reduce((sum, i) => sum + (parseInt(i.qty) || 0), 0);
-                const subtotal = cart.reduce((sum, i) => sum + (parseFloat(i.price || 0) * (parseInt(i.qty) || 0)), 0);
-                const deliveryFee = subtotal > 0 ? DELIVERY_CHARGE : 0.00;
-                const grandTotal = subtotal + deliveryFee;
+            // Update UI elements based on authoritative server response
+            function updateCartUIFromServer(data) {
+                const cart = Array.isArray(data.cart) ? data.cart : [];
+                const totalQty = typeof data.cartCount === 'number'
+                    ? data.cartCount
+                    : cart.reduce((sum, i) => sum + (parseInt(i.qty, 10) || 0), 0);
+                const subtotal = typeof data.cartTotal === 'number'
+                    ? data.cartTotal
+                    : cart.reduce((sum, i) => sum + (parseFloat(i.price || 0) * (parseInt(i.qty, 10) || 0)), 0);
+                const deliveryFee = typeof data.deliveryCharge === 'number'
+                    ? data.deliveryCharge
+                    : (subtotal > 0 ? DELIVERY_CHARGE : 0.00);
+                const discount = typeof data.discount === 'number' ? data.discount : 0.00;
+                const grandTotal = typeof data.grandTotal === 'number'
+                    ? data.grandTotal
+                    : Math.max(0, subtotal + deliveryFee - discount);
 
-                // Header badge
+                if (data.csrf_token) csrfToken = data.csrf_token;
+
                 const headerCount = document.getElementById('cartCountHeader');
                 if (headerCount) headerCount.innerText = totalQty;
                 const summaryCount = document.getElementById('summaryCount');
                 if (summaryCount) summaryCount.innerText = totalQty;
 
-                // Subtotal & Grand Total
                 const summarySubtotal = document.getElementById('summarySubtotal');
                 if (summarySubtotal) summarySubtotal.innerText = '₹' + subtotal.toFixed(2);
 
                 const summaryDelivery = document.getElementById('summaryDelivery');
-                if (summaryDelivery) {
-                    summaryDelivery.innerText = '₹' + deliveryFee.toFixed(2);
-                }
+                if (summaryDelivery) summaryDelivery.innerText = '₹' + deliveryFee.toFixed(2);
+
+                const summaryDiscount = document.getElementById('summaryDiscount');
+                if (summaryDiscount) summaryDiscount.innerText = '– ₹' + discount.toFixed(2);
 
                 const summaryGrandTotal = document.getElementById('summaryGrandTotal');
                 if (summaryGrandTotal) summaryGrandTotal.innerText = '₹' + grandTotal.toFixed(2);
 
-                // If cart is now empty, reload to display clean empty state
                 if (cart.length === 0 || totalQty === 0) {
                     window.location.reload();
                 }
@@ -979,69 +1028,92 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
 
             // Update item quantity
             function updateCartQty(id, qty) {
+                if (mutationInFlight) return;
+                mutationInFlight = true;
                 const formData = new FormData();
+                formData.append('action', qty <= 0 ? 'remove' : 'update');
                 formData.append('id', id);
                 formData.append('qty', qty);
+                if (csrfToken) formData.append('csrf_token', csrfToken);
 
-                fetch('/index.php?ajax=update_cart', {
+                fetch('/update_cart.php', {
                     method: 'POST',
                     body: formData,
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    credentials: 'same-origin',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {})
+                    }
                 })
                 .then(res => res.text())
                 .then(text => {
                     const data = parseJsonSafely(text);
+                    if (data && data.csrf_token) csrfToken = data.csrf_token;
                     if (data && data.success) {
                         const qtySpan = document.getElementById('qty-' + id);
                         if (qtySpan) qtySpan.innerText = qty;
 
-                        const itemRow = document.querySelector(`.cart-item-row[data-id="${id}"]`);
+                        const itemRow = document.querySelector(`.cart-item-row[data-id="${CSS.escape ? CSS.escape(id) : id}"]`);
+                        const itemTitle = itemRow ? (itemRow.querySelector('h4')?.innerText || '') : '';
                         if (itemRow) {
                             const price = parseFloat(itemRow.getAttribute('data-price') || 0);
                             const rowTotal = document.getElementById('total-' + id);
                             if (rowTotal) rowTotal.innerText = '₹' + (price * qty).toFixed(2);
 
-                            if (qty === 0) {
+                            if (qty <= 0) {
                                 itemRow.remove();
+                                pruneLocalStorageItem(id, itemTitle, false);
                             }
                         }
 
-                        if (Array.isArray(data.cart)) {
-                            updateCartUIFromData(data.cart);
-                        }
-                        showToast(qty === 0 ? 'Item removed' : 'Cart updated');
+                        updateCartUIFromServer(data);
+                        showToast(qty <= 0 ? 'Item removed' : 'Cart updated');
+                    } else if (data && data.error) {
+                        showToast(data.error, 'error');
                     } else {
-                        // Fallback reload if something went wrong
                         window.location.reload();
                     }
                 })
                 .catch(err => {
                     console.error('Update cart error:', err);
                     window.location.reload();
+                })
+                .finally(() => {
+                    mutationInFlight = false;
                 });
             }
 
             // Remove cart item
             function removeCartItem(id) {
+                if (mutationInFlight) return;
+                mutationInFlight = true;
+                const itemRow = document.querySelector(`.cart-item-row[data-id="${CSS.escape ? CSS.escape(id) : id}"]`);
+                const itemTitle = itemRow ? (itemRow.querySelector('h4')?.innerText || '') : '';
                 const formData = new FormData();
+                formData.append('action', 'remove');
                 formData.append('id', id);
+                if (csrfToken) formData.append('csrf_token', csrfToken);
 
-                fetch('/index.php?ajax=remove_cart', {
+                fetch('/update_cart.php', {
                     method: 'POST',
                     body: formData,
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    credentials: 'same-origin',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {})
+                    }
                 })
                 .then(res => res.text())
                 .then(text => {
                     const data = parseJsonSafely(text);
+                    if (data && data.csrf_token) csrfToken = data.csrf_token;
                     if (data && data.success) {
-                        const itemRow = document.querySelector(`.cart-item-row[data-id="${id}"]`);
                         if (itemRow) itemRow.remove();
-
-                        if (Array.isArray(data.cart)) {
-                            updateCartUIFromData(data.cart);
-                        }
+                        pruneLocalStorageItem(id, itemTitle, false);
+                        updateCartUIFromServer(data);
                         showToast('Item removed from cart');
+                    } else if (data && data.error) {
+                        showToast(data.error, 'error');
                     } else {
                         window.location.reload();
                     }
@@ -1049,29 +1121,44 @@ $waText .= "%0AKindly confirm and dispatch to Delivery Boy: 8088584421 (Primary)
                 .catch(err => {
                     console.error('Remove cart error:', err);
                     window.location.reload();
+                })
+                .finally(() => {
+                    mutationInFlight = false;
                 });
             }
 
             // Clear entire cart
             function clearCart() {
+                if (mutationInFlight) return;
                 if (!confirm('Are you sure you want to empty your entire cart?')) return;
+                mutationInFlight = true;
+                const formData = new FormData();
+                formData.append('action', 'clear');
+                if (csrfToken) formData.append('csrf_token', csrfToken);
 
-                fetch('/index.php?ajax=clear_cart', {
+                fetch('/update_cart.php', {
                     method: 'POST',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    body: formData,
+                    credentials: 'same-origin',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {})
+                    }
                 })
                 .then(res => res.text())
                 .then(text => {
                     const data = parseJsonSafely(text);
                     if (data && data.success) {
-                        window.location.reload();
-                    } else {
-                        window.location.reload();
+                        pruneLocalStorageItem('', '', true);
                     }
+                    window.location.reload();
                 })
                 .catch(err => {
                     console.error('Clear cart error:', err);
                     window.location.reload();
+                })
+                .finally(() => {
+                    mutationInFlight = false;
                 });
             }
 

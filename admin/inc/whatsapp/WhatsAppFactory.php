@@ -36,7 +36,10 @@ class WhatsAppFactory
             $config['access_token'],
             $config['api_version'],
             $config['template_name'],
-            $config['template_language']
+            $config['template_language'],
+            null,
+            $config['digest_template_name'],
+            $config['digest_template_language']
         );
     }
 
@@ -51,6 +54,9 @@ class WhatsAppFactory
             'missing' => $config['missing'],
             'invalid' => $config['invalid'],
             'template_approval' => 'not_independently_checked',
+            'b2b_digest_template_configured' => $config['digest_template_name'] !== ''
+                && !in_array('WHATSAPP_B2B_DIGEST_TEMPLATE_NAME', $config['invalid'], true)
+                && !in_array('WHATSAPP_B2B_DIGEST_TEMPLATE_LANGUAGE', $config['invalid'], true),
             'business_account_id_present' => self::environment('WHATSAPP_BUSINESS_ACCOUNT_ID') !== '',
         ];
     }
@@ -77,6 +83,10 @@ class WhatsAppFactory
                 ?: trim($settings['whatsapp_otp_template_name'] ?? ''),
             'template_language' => self::environment('WHATSAPP_OTP_TEMPLATE_LANGUAGE')
                 ?: trim($settings['whatsapp_otp_template_language'] ?? 'en_US'),
+            'digest_template_name' => self::environment('WHATSAPP_B2B_DIGEST_TEMPLATE_NAME')
+                ?: trim($settings['whatsapp_b2b_digest_template_name'] ?? ''),
+            'digest_template_language' => self::environment('WHATSAPP_B2B_DIGEST_TEMPLATE_LANGUAGE')
+                ?: trim($settings['whatsapp_b2b_digest_template_language'] ?? 'en_US'),
         ];
 
         $missing = [];
@@ -96,6 +106,14 @@ class WhatsAppFactory
             'api_version' => ['WHATSAPP_API_VERSION', '/^v[0-9]+\.[0-9]+$/'],
             'template_name' => ['WHATSAPP_OTP_TEMPLATE_NAME', '/^[A-Za-z0-9_]+$/'],
             'template_language' => ['WHATSAPP_OTP_TEMPLATE_LANGUAGE', '/^[A-Za-z]{2,3}_[A-Za-z]{2,4}$/'],
+        ] as $field => [$key, $pattern]) {
+            if ($config[$field] !== '' && preg_match($pattern, $config[$field]) !== 1) {
+                $invalid[] = $key;
+            }
+        }
+        foreach ([
+            'digest_template_name' => ['WHATSAPP_B2B_DIGEST_TEMPLATE_NAME', '/^[A-Za-z0-9_]+$/'],
+            'digest_template_language' => ['WHATSAPP_B2B_DIGEST_TEMPLATE_LANGUAGE', '/^[A-Za-z]{2,3}_[A-Za-z]{2,4}$/'],
         ] as $field => [$key, $pattern]) {
             if ($config[$field] !== '' && preg_match($pattern, $config[$field]) !== 1) {
                 $invalid[] = $key;

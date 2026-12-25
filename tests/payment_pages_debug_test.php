@@ -65,6 +65,8 @@ function runSubprocessPage(string $relativeFile, array $session = [], array $get
 
     // Construct temp bootstrap script to emulate web request environment reliably on Windows
     $bootstrapCode = "<?php\n"
+        . "ini_set('session.use_cookies', '0');\n"
+        . "session_save_path(sys_get_temp_dir());\n"
         . "if (session_status() === PHP_SESSION_NONE) { session_start(); }\n"
         . '$_SESSION = ' . var_export($session, true) . ";\n"
         . '$_GET     = ' . var_export($get, true) . ";\n"
@@ -79,13 +81,14 @@ function runSubprocessPage(string $relativeFile, array $session = [], array $get
         . 'require ' . var_export($absFile, true) . ";\n";
 
     $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ksr_sub_' . uniqid() . '.php';
+    $stderrFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ksr_sub_err_' . uniqid() . '.log';
     file_put_contents($tmpFile, $bootstrapCode);
 
-    $cmd = escapeshellarg($phpExe) . ' ' . escapeshellarg($tmpFile);
+    $cmd = escapeshellarg($phpExe) . ' -d xdebug.mode=off ' . escapeshellarg($tmpFile);
     $descriptors = [
         0 => ['pipe', 'r'],
         1 => ['pipe', 'w'],
-        2 => ['pipe', 'w']
+        2 => ['file', $stderrFile, 'w']
     ];
 
     $proc = proc_open($cmd, $descriptors, $pipes, $rootDir);
@@ -97,11 +100,10 @@ function runSubprocessPage(string $relativeFile, array $session = [], array $get
     fclose($pipes[0]);
     $stdout = stream_get_contents($pipes[1]);
     fclose($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[2]);
-
     $exitCode = proc_close($proc);
+    $stderr = is_file($stderrFile) ? (string)file_get_contents($stderrFile) : '';
     @unlink($tmpFile);
+    @unlink($stderrFile);
     return [
         'code'   => $exitCode,
         'stdout' => (string)$stdout,
@@ -203,8 +205,14 @@ $btConf  = getBankTransferConfig($pdo);
 assertTest("payment-methods/upi/config.php getUpiConfig returns array", is_array($upiConf) && isset($upiConf['merchant_name']));
 assertTest("payment-methods/upi/config.php getBankTransferConfig returns array", is_array($btConf) && isset($btConf['bank_name']));
 
-// 3.2 check_status.php
-$res = runSubprocessPage('payment-methods/upi/check_status.php', [], ['pid' => $testPid]);
+// 3.2 check_status.php (enforces ownership or expiring status token)
+$resUnauthChk = runSubprocessPage('payment-methods/upi/check_status.php', [], ['pid' => $testPid]);
+$unauthChkJson = json_decode($resUnauthChk['stdout'], true);
+assertTest(
+    "payment-methods/upi/check_status.php blocks unauthenticated request without status token",
+    is_array($unauthChkJson) && ($unauthChkJson['success'] ?? true) === false
+);
+$res = runSubprocessPage('payment-methods/upi/check_status.php', [], ['pid' => $testPid, 'st' => SecurityManager::generateStatusToken($testPid, 888)]);
 $statusJson = json_decode($res['stdout'], true);
 assertTest(
     "payment-methods/upi/check_status.php executes and returns valid status JSON",
@@ -304,22 +312,59 @@ assertTest(
     "payment-methods/cod/create_collection.php renders COD confirmation, sets cod_pending, and creates delivery OTP",
     $res['code'] === 0 && str_contains($res['stdout'], 'Cash on Delivery Confirmed') && strlen($codOtpRow) === 4
 );
-$pdo->prepare("DELETE FROM cod_collections WHERE payment_transaction_id = ?")->execute([(int)$codRes['db_id']]);
+// 3.8 cod/confirm_collection.php enforces partner assignment, delivery OTP, and CodManager lifecycle
+$unassignedRes = runSubprocessPage(
+    'payment-methods/cod/confirm_collection.php',
+    ['user_id' => 998, 'role' => 'delivery_boy', 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'payment_id' => $codPid, 'collected_amount_paise' => $codRes['amount_paise'], 'delivery_otp' => $codOtpRow, 'collection_reference' => 'CASH_REC_UNAUTH'],
+    'POST'
+);
+$unassignedJson = json_decode($unassignedRes['stdout'], true);
+assertTest(
+    "payment-methods/cod/confirm_collection.php rejects delivery partner not assigned to the order",
+    is_array($unassignedJson) && ($unassignedJson['success'] ?? true) === false
+);
 
-// 3.8 cod/confirm_collection.php + ReceiptGenerator on cod_collected
+// Assign delivery partner 999 to order 888 and verify wrong OTP is rejected
+$pdo->prepare("UPDATE orders SET driver_id = 999 WHERE id = 888")->execute();
+$badOtp = ($codOtpRow === '0000') ? '9999' : '0000';
+$badOtpRes = runSubprocessPage(
+    'payment-methods/cod/confirm_collection.php',
+    ['user_id' => 999, 'role' => 'delivery_boy', 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'payment_id' => $codPid, 'collected_amount_paise' => $codRes['amount_paise'], 'delivery_otp' => $badOtp, 'collection_reference' => 'CASH_REC_BADOTP'],
+    'POST'
+);
+$badOtpJson = json_decode($badOtpRes['stdout'], true);
+assertTest(
+    "payment-methods/cod/confirm_collection.php rejects wrong customer delivery OTP",
+    is_array($badOtpJson) && ($badOtpJson['success'] ?? true) === false
+);
+
 $res = runSubprocessPage(
     'payment-methods/cod/confirm_collection.php',
     ['user_id' => 999, 'role' => 'delivery_boy', 'ksr_csrf_token' => $testCsrf],
     [],
-    ['csrf_token' => $testCsrf, 'payment_id' => $codPid, 'collected_amount_paise' => $codRes['amount_paise'], 'collection_reference' => 'CASH_REC_001'],
+    ['csrf_token' => $testCsrf, 'payment_id' => $codPid, 'collected_amount_paise' => $codRes['amount_paise'], 'delivery_otp' => $codOtpRow, 'collection_reference' => 'CASH_REC_001'],
     'POST'
 );
 $colJson = json_decode($res['stdout'], true);
+$chkCollRowStmt = $pdo->prepare("SELECT delivery_partner_id, otp_verified, collection_status FROM cod_collections WHERE payment_transaction_id = ? LIMIT 1");
+$chkCollRowStmt->execute([(int)$codRes['db_id']]);
+$chkCollRow = $chkCollRowStmt->fetch(\PDO::FETCH_ASSOC) ?: [];
+$chkCollRowStmt->closeCursor();
 $codReceiptHtml = (new \KsrPay\ReceiptGenerator($pdo))->generateHtml($codPid, 888);
 assertTest(
-    "payment-methods/cod/confirm_collection.php confirms collection and enables ReceiptGenerator",
-    is_array($colJson) && ($colJson['success'] ?? false) === true && is_string($codReceiptHtml) && str_contains($codReceiptHtml, $codPid)
+    "payment-methods/cod/confirm_collection.php verifies partner assignment + customer OTP, updates cod_collections, and enables ReceiptGenerator",
+    is_array($colJson) && ($colJson['success'] ?? false) === true
+        && (int)($chkCollRow['otp_verified'] ?? 0) === 1
+        && ($chkCollRow['collection_status'] ?? '') === 'cod_collected'
+        && (int)($chkCollRow['delivery_partner_id'] ?? 0) === 999
+        && is_string($codReceiptHtml) && str_contains($codReceiptHtml, $codPid)
 );
+$pdo->prepare("DELETE FROM cod_collections WHERE payment_transaction_id = ?")->execute([(int)$codRes['db_id']]);
+$pdo->prepare("UPDATE orders SET driver_id = NULL WHERE id = 888")->execute();
 
 // ── 4. TESTING PAYMENT FOLDER CUSTOMER & CHECKOUT PAGES ──────────────────
 echo "\n4. Testing payment folder customer & checkout pages...\n";
@@ -393,12 +438,16 @@ assertTest(
 // ── 5. TESTING PAYMENT/API/ ENDPOINTS ────────────────────────────────────
 echo "\n5. Testing payment/api endpoints...\n";
 
-// 5.1 payment/api/status.php
-$res = runSubprocessPage('payment/api/status.php', [], ['pid' => $testPid]);
+// 5.1 payment/api/status.php requires ownership or expiring status token
+$resUnauthStatus = runSubprocessPage('payment/api/status.php', [], ['pid' => $testPid]);
+$unauthStatusJson = json_decode($resUnauthStatus['stdout'], true);
+$validStatusTok = SecurityManager::generateStatusToken($testPid, 888);
+$res = runSubprocessPage('payment/api/status.php', [], ['pid' => $testPid, 'st' => $validStatusTok]);
 $apiStatusJson = json_decode($res['stdout'], true);
 assertTest(
-    "payment/api/status.php returns success=true and status=success",
-    is_array($apiStatusJson) && ($apiStatusJson['success'] ?? false) === true && ($apiStatusJson['status'] ?? '') === 'success'
+    "payment/api/status.php rejects bare pid without auth/token and returns success=true with valid token",
+    is_array($unauthStatusJson) && ($unauthStatusJson['success'] ?? true) === false
+        && is_array($apiStatusJson) && ($apiStatusJson['success'] ?? false) === true && ($apiStatusJson['status'] ?? '') === 'success'
 );
 
 // 5.2 payment/api/webhook.php
@@ -407,6 +456,73 @@ $whJson = json_decode($res['stdout'], true);
 assertTest(
     "payment/api/webhook.php responds with received=true",
     is_array($whJson) && ($whJson['received'] ?? false) === true
+);
+
+// 5.3 api/payment/verify.php enforces amount match & requires super_admin + reason for override
+$mmPay = $pm->createPayment(888, 888, 'upi', 'idem_verify_mm_' . time() . '_' . rand(100, 999));
+$mmPid = $mmPay['payment_id'];
+$pm->transition($mmPid, 'upi_awaiting', ['notes' => 'Test mismatch verify API']);
+$mmCreditId = $recon->importCredit([
+    'credit_date'  => date('Y-m-d'),
+    'bank_ref'     => 'API-MM-' . time() . rand(10, 99),
+    'utr'          => '777766665555',
+    'narration'    => 'API mismatch test',
+    'amount_paise' => max(100, (int)$mmPay['amount_paise'] - 500),
+], 999);
+$resRegularAdminMM = runSubprocessPage(
+    'api/payment/verify.php',
+    ['user_id' => 999, 'role' => 'admin', 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'payment_id' => $mmPid, 'bank_credit_id' => $mmCreditId, 'allow_mismatch' => '1', 'override_reason' => 'Regular admin attempting unauthorized mismatch override'],
+    'POST'
+);
+$regAdminMMJson = json_decode($resRegularAdminMM['stdout'], true);
+$resSuperAdminMM = runSubprocessPage(
+    'api/payment/verify.php',
+    ['user_id' => 1, 'role' => 'super_admin', 'admin_is_super' => true, 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'payment_id' => $mmPid, 'bank_credit_id' => $mmCreditId, 'allow_mismatch' => '1', 'override_reason' => 'Super admin approved coupon discrepancy #55'],
+    'POST'
+);
+$superAdminMMJson = json_decode($resSuperAdminMM['stdout'], true);
+assertTest(
+    "api/payment/verify.php blocks regular admin mismatch override and permits super_admin with documented reason",
+    is_array($regAdminMMJson) && ($regAdminMMJson['success'] ?? true) === false
+        && is_array($superAdminMMJson) && ($superAdminMMJson['success'] ?? false) === true
+);
+$pdo->prepare("DELETE FROM payment_reconciliations WHERE bank_credit_id = ?")->execute([$mmCreditId]);
+$pdo->prepare("DELETE FROM payment_bank_credits WHERE id = ?")->execute([$mmCreditId]);
+
+// 5.4 api/payment/refund.php requires transfer proof before completing refund
+$rfPay = $pm->createPayment(888, 888, 'upi', 'idem_ref_api_' . time() . '_' . rand(100, 999));
+$rfPid = $rfPay['payment_id'];
+$pm->transition($rfPid, 'upi_awaiting', ['notes' => 'Test']);
+$pm->transition($rfPid, 'success', ['verification_source' => 'admin_manual']);
+$rfMgrApi = new \KsrPay\RefundManager($pdo, new \KsrPay\AuditLogger($pdo));
+$apiRefId = $rfMgrApi->requestRefund($rfPid, 888, (int)$rfPay['amount_paise'], 'Refund API proof test');
+$rfMgrApi->approveRefund($apiRefId, 999);
+$resNoRef = runSubprocessPage(
+    'api/payment/refund.php',
+    ['user_id' => 999, 'role' => 'admin', 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'refund_id' => $apiRefId, 'action' => 'complete'],
+    'POST'
+);
+$noRefJson = json_decode($resNoRef['stdout'], true);
+$resWithRef = runSubprocessPage(
+    'api/payment/refund.php',
+    ['user_id' => 999, 'role' => 'admin', 'ksr_csrf_token' => $testCsrf],
+    [],
+    ['csrf_token' => $testCsrf, 'refund_id' => $apiRefId, 'action' => 'complete', 'bank_ref' => 'NEFT-REF-991122'],
+    'POST'
+);
+$withRefJson = json_decode($resWithRef['stdout'], true);
+$rfPtAfter = $pm->getPayment($rfPid);
+assertTest(
+    "api/payment/refund.php rejects completion without transfer proof and atomically transitions with bank_ref",
+    is_array($noRefJson) && ($noRefJson['success'] ?? true) === false
+        && is_array($withRefJson) && ($withRefJson['success'] ?? false) === true
+        && ($rfPtAfter['status'] ?? '') === 'refunded'
 );
 
 // ── 6. LIVE HTTP TEST OVER LOCAL APACHE PORT 8090 ────────────────────────
@@ -424,9 +540,9 @@ $httpEndpoints = [
     'payment_checkout'     => 'http://localhost:8090/payment/checkout.php?oid=888',
     'payment_support'      => 'http://localhost:8090/payment/support.php',
     'payment_failed'       => 'http://localhost:8090/payment/payment_failed.php',
-    'upi_check_status'     => 'http://localhost:8090/payment-methods/upi/check_status.php?pid=' . urlencode($testPid),
-    'api_payment_status'   => 'http://localhost:8090/api/payment/status.php?pid=' . urlencode($testPid),
-    'payment_api_status'   => 'http://localhost:8090/payment/api/status.php?pid=' . urlencode($testPid),
+    'upi_check_status'     => 'http://localhost:8090/payment-methods/upi/check_status.php?pid=' . urlencode($testPid) . '&st=' . urlencode(SecurityManager::generateStatusToken($testPid, 888)),
+    'api_payment_status'   => 'http://localhost:8090/api/payment/status.php?pid=' . urlencode($testPid) . '&st=' . urlencode(SecurityManager::generateStatusToken($testPid, 888)),
+    'payment_api_status'   => 'http://localhost:8090/payment/api/status.php?pid=' . urlencode($testPid) . '&st=' . urlencode(SecurityManager::generateStatusToken($testPid, 888)),
 ];
 
 if ($isServerUp) {
@@ -451,8 +567,8 @@ if ($isServerUp) {
         'payment_support'      => ['file' => 'payment/support.php', 'session' => ['user_id' => 888], 'get' => []],
         'payment_failed'       => ['file' => 'payment/payment_failed.php', 'session' => ['user_id' => 888], 'get' => ['pid' => $testPid, 'oid' => 888]],
         'upi_check_status'     => ['file' => 'payment-methods/upi/check_status.php', 'session' => ['user_id' => 888], 'get' => ['pid' => $testPid]],
-        'api_payment_status'   => ['file' => 'api/payment/status.php', 'session' => [], 'get' => ['pid' => $testPid]],
-        'payment_api_status'   => ['file' => 'payment/api/status.php', 'session' => [], 'get' => ['pid' => $testPid]],
+        'api_payment_status'   => ['file' => 'api/payment/status.php', 'session' => [], 'get' => ['pid' => $testPid, 'st' => SecurityManager::generateStatusToken($testPid, 888)]],
+        'payment_api_status'   => ['file' => 'payment/api/status.php', 'session' => [], 'get' => ['pid' => $testPid, 'st' => SecurityManager::generateStatusToken($testPid, 888)]],
     ];
     foreach ($subEndpoints as $name => $cfg) {
         $res = runSubprocessPage($cfg['file'], $cfg['session'], $cfg['get']);

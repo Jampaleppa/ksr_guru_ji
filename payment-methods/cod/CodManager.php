@@ -78,7 +78,8 @@ class CodManager
         int    $collectedAmountPaise,
         string $otp,
         int    $partnerId,
-        string $notes = ''
+        string $notes = '',
+        bool   $allowAdminPartnerOverride = false
     ): array {
         $forUpdate = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? '' : ' FOR UPDATE';
         $stmt = $this->pdo->prepare(
@@ -91,18 +92,35 @@ class CodManager
             return ['success' => false, 'message' => 'Collection record not found.'];
         }
 
-        if ($coll['delivery_otp'] !== trim($otp)) {
+        if (
+            !$allowAdminPartnerOverride
+            && !empty($coll['delivery_partner_id'])
+            && (int)$coll['delivery_partner_id'] !== $partnerId
+        ) {
+            return ['success' => false, 'message' => 'Delivery partner is not assigned to this COD collection.'];
+        }
+
+        if (!empty($coll['otp_verified']) && in_array((string)$coll['collection_status'], ['cod_collected', 'cod_discrepancy'], true)) {
+            return ['success' => false, 'message' => 'COD collection has already been confirmed with OTP.'];
+        }
+
+        $trimmedOtp = trim($otp);
+        if ($trimmedOtp === '' || !hash_equals((string)$coll['delivery_otp'], $trimmedOtp)) {
             return ['success' => false, 'message' => 'Invalid delivery OTP.'];
         }
 
         $expected = (int)$coll['expected_amount_paise'];
         $discrepancy = $collectedAmountPaise - $expected;
         $status = ($discrepancy === 0) ? 'cod_collected' : 'cod_discrepancy';
+        $effectivePartnerId = !empty($coll['delivery_partner_id'])
+            ? (int)$coll['delivery_partner_id']
+            : ($partnerId > 0 ? $partnerId : null);
 
         $nowSql = ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') ? "datetime('now')" : 'NOW()';
         $upd = $this->pdo->prepare(
             "UPDATE cod_collections
-                SET collected_amount_paise = ?,
+                SET delivery_partner_id    = ?,
+                    collected_amount_paise = ?,
                     discrepancy_paise      = ?,
                     collection_status      = ?,
                     otp_verified           = 1,
@@ -112,6 +130,7 @@ class CodManager
               WHERE id = ?"
         );
         $upd->execute([
+            $effectivePartnerId,
             $collectedAmountPaise,
             $discrepancy,
             $status,
@@ -154,6 +173,18 @@ class CodManager
 
         if (!$coll) {
             return ['success' => false, 'message' => 'Collection record not found.'];
+        }
+
+        if (empty($coll['otp_verified']) || !in_array((string)$coll['collection_status'], ['cod_collected', 'cod_delivered', 'cod_discrepancy'], true)) {
+            return ['success' => false, 'message' => 'Cash handover requires an OTP-verified COD collection first.'];
+        }
+
+        $dupStmt = $this->pdo->prepare(
+            "SELECT id FROM cod_handovers WHERE cod_collection_id = ? AND handover_status IN ('completed','discrepancy') LIMIT 1"
+        );
+        $dupStmt->execute([$codCollectionId]);
+        if ($dupStmt->fetchColumn()) {
+            return ['success' => false, 'message' => 'Handover has already been recorded for this COD collection.'];
         }
 
         $collected = (int)$coll['collected_amount_paise'];

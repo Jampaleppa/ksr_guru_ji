@@ -178,24 +178,24 @@ $freeAboveFormatted = '₹' . number_format($FREE_DELIVERY_ABOVE, 0);
 
     <!-- Info grid -->
     <section class="info-grid">
-        <div class="info-card">
+        <div class="info-card" id="same-day">
             <div class="icon">🚚</div>
             <h3>Same-Day Delivery</h3>
             <p>Order before 2 PM and get your essentials delivered the same day.</p>
         </div>
-        <div class="info-card">
-            <div class="icon">📍</div>
-            <h3>Doorstep Delivery</h3>
-            <p>Delivered right to your doorstep by our trained delivery partners.</p>
+        <div class="info-card" id="time-slot">
+            <div class="icon">📅</div>
+            <h3>Choose Time-Slot</h3>
+            <p>Pick a delivery window that suits your schedule during checkout.</p>
         </div>
-        <div class="info-card">
+        <div class="info-card" id="live-tracking">
             <div class="icon">📱</div>
             <h3>Real-Time Tracking</h3>
             <p>Track your order live from the moment it leaves our warehouse.</p>
         </div>
-        <div class="info-card">
+        <div class="info-card" id="emergency">
             <div class="icon">🕒</div>
-            <h3>24/7 Delivery</h3>
+            <h3>24/7 Emergency Delivery</h3>
             <p>We deliver around the clock so you never run out of essentials.</p>
         </div>
     </section>
@@ -246,6 +246,25 @@ $freeAboveFormatted = '₹' . number_format($FREE_DELIVERY_ABOVE, 0);
         <div class="faq-item">
             <div class="faq-q">Can I change my delivery address after ordering? <span class="arrow">+</span></div>
             <div class="faq-a">Contact support as soon as possible. Changes are only possible before the order is dispatched.</div>
+        </div>
+    </section>
+
+    <!-- WhatsApp Notifications section -->
+    <section class="info-grid" id="whatsapp">
+        <div class="info-card">
+            <div class="icon">💬</div>
+            <h3>WhatsApp Notifications</h3>
+            <p>Get order confirmations, dispatch updates, and delivery tracking links straight to your WhatsApp.</p>
+            <a href="https://wa.me/918762474406" target="_blank" class="btn btn-primary" style="margin-top:12px;"><i class="fab fa-whatsapp"></i> Chat on WhatsApp</a>
+        </div>
+    </section>
+
+    <!-- SMS Alerts section -->
+    <section class="info-grid" id="sms-alerts">
+        <div class="info-card">
+            <div class="icon">📩</div>
+            <h3>SMS Alerts</h3>
+            <p>Receive SMS updates on order status, delivery time, and OTPs for secure checkout.</p>
         </div>
     </section>
 </main>

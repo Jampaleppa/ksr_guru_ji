@@ -3,8 +3,16 @@
 // download-app.php — KSR Guru Ji Mobile App Download Page
 // ============================================================
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/downloads/package_helper.php';
 if (session_status() === PHP_SESSION_NONE) session_start();
 $cartCount = !empty($_SESSION['cart']) ? array_sum(array_column($_SESSION['cart'], 'qty')) : 0;
+$dlPackages = ksr_get_download_package_info(__DIR__ . '/downloads');
+$apkPkg = $dlPackages['apk'];
+$aabPkg = $dlPackages['aab'];
+$iosPkg = $dlPackages['mobileconfig'];
+$apkAvailable = !empty($apkPkg['available']);
+$aabAvailable = !empty($aabPkg['available']);
+$iosAvailable = !empty($iosPkg['available']);
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -172,20 +180,37 @@ $cartCount = !empty($_SESSION['cart']) ? array_sum(array_column($_SESSION['cart'
 <!-- DOWNLOAD CARDS -->
 <div class="download-cards container">
 
-  <!-- Android App (APK & AAB) -->
+  <!-- Android App (PWA / Verified APK) -->
   <div class="dl-card">
     <div class="platform-icon">🤖</div>
-    <h3>Android App (APK &amp; AAB)</h3>
-    <p>Download the official Android APK file directly or install as PWA from Chrome without Google Play!</p>
-    <a href="/downloads/download.php?file=apk" class="primary-btn">
-      <i class="fas fa-download"></i> Download APK File (.apk)
-    </a>
-    <a href="/downloads/download.php?file=aab" class="secondary-btn" style="margin-bottom:8px;">
-      <i class="fas fa-file-archive"></i> Download AAB Bundle (.aab)
-    </a>
-    <button class="secondary-btn" id="androidInstallBtn">
-      <i class="fab fa-android"></i> Or Install via Browser PWA
-    </button>
+    <h3><?= $apkAvailable ? 'Android App (APK &amp; PWA)' : 'Android App (Instant PWA)' ?></h3>
+    <?php if ($apkAvailable): ?>
+      <p>Download the signed Android APK directly (<?= htmlspecialchars($apkPkg['size_label'], ENT_QUOTES, 'UTF-8') ?>) or install instantly from Chrome without Google Play.</p>
+      <a href="<?= htmlspecialchars($apkPkg['href'], ENT_QUOTES, 'UTF-8') ?>" download="KSR-Guru-Ji-v3.0.apk" class="primary-btn">
+        <i class="fas fa-download"></i> Download APK File (.apk)
+      </a>
+      <?php if ($aabAvailable): ?>
+        <a href="<?= htmlspecialchars($aabPkg['href'], ENT_QUOTES, 'UTF-8') ?>" download="KSR-Guru-Ji-v3.0.aab" class="secondary-btn" style="margin-bottom:8px;">
+          <i class="fas fa-file-archive"></i> Download AAB Bundle (.aab)
+        </a>
+      <?php endif; ?>
+      <button type="button" class="secondary-btn" id="androidInstallBtn">
+        <i class="fab fa-android"></i> Or Install via Browser PWA
+      </button>
+    <?php else: ?>
+      <p>Install KSR Guru Ji directly from Chrome on Android with full-screen app mode, offline support, and zero storage bloat — no broken APK sideloading required.</p>
+      <button type="button" class="primary-btn" id="androidInstallBtn">
+        <i class="fab fa-android"></i> Install Android App (PWA)
+      </button>
+      <a href="#android-steps" class="secondary-btn" style="margin-bottom:10px;">
+        <i class="fas fa-list-ol"></i> View Chrome Install Steps
+      </a>
+      <p style="font-size:0.78rem;color:#64748b;margin:4px 0 0;line-height:1.45;">
+        <i class="fas fa-shield-halved" style="color:#0f7b3a;"></i>
+        Direct <code>.apk</code> / <code>.aab</code> installer is paused until a signed Android release build is published.
+      </p>
+    <?php endif; ?>
+    <div id="androidInstallHint" style="display:none;margin-top:12px;padding:10px 12px;border-radius:12px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:0.8rem;text-align:left;line-height:1.45;"></div>
   </div>
 
   <!-- iOS App (MobileConfig & Safari PWA) -->
@@ -193,10 +218,12 @@ $cartCount = !empty($_SESSION['cart']) ? array_sum(array_column($_SESSION['cart'
     <div class="platform-icon">🍎</div>
     <h3>iPhone / iPad App</h3>
     <p>Install the Apple WebClip profile for full-screen mode, or add directly to Home Screen via Safari!</p>
-    <a href="/downloads/download.php?file=mobileconfig" class="primary-btn">
-      <i class="fab fa-apple"></i> Download iOS Profile (.mobileconfig)
-    </a>
-    <a href="javascript:void(0)" class="secondary-btn" id="iosInstallBtn" onclick="showIosInstructions()">
+    <?php if ($iosAvailable): ?>
+      <a href="<?= htmlspecialchars($iosPkg['href'], ENT_QUOTES, 'UTF-8') ?>" class="primary-btn">
+        <i class="fab fa-apple"></i> Download iOS Profile (.mobileconfig)
+      </a>
+    <?php endif; ?>
+    <a href="#ios-steps" class="<?= $iosAvailable ? 'secondary-btn' : 'primary-btn' ?>" id="iosInstallBtn" onclick="showIosInstructions(event)">
       <i class="fas fa-arrow-up-from-bracket"></i> Add via Safari Share Sheet
     </a>
   </div>
@@ -292,21 +319,28 @@ $cartCount = !empty($_SESSION['cart']) ? array_sum(array_column($_SESSION['cart'
     const btn = document.getElementById('androidInstallBtn');
     if (btn) btn.style.animation = 'none';
   });
-  document.getElementById('androidInstallBtn').addEventListener('click', async () => {
+  document.getElementById('androidInstallBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('androidInstallBtn');
+    const hint = document.getElementById('androidInstallHint');
     if (_prompt) {
       _prompt.prompt();
       const { outcome } = await _prompt.userChoice;
-      if (outcome === 'accepted') {
-        document.getElementById('androidInstallBtn').textContent = '✅ App Installed!';
+      if (outcome === 'accepted' && btn) {
+        btn.textContent = 'App Installed!';
       }
       _prompt = null;
     } else {
-      alert('Open this page in Chrome on Android to install the app!\n\nURL: https://ksrguruji.com/download-app.php');
+      if (hint) {
+        hint.textContent = 'In Chrome on Android, tap the menu (3 dots) -> "Install app" or "Add to Home screen".';
+        hint.style.display = 'block';
+      }
+      document.getElementById('android-steps')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   });
 
-  function showIosInstructions() {
-    alert('On iPhone:\n1. Open this page in Safari\n2. Tap the Share button (📤)\n3. Scroll and tap "Add to Home Screen"\n4. Tap Add — Done!');
+  function showIosInstructions(e) {
+    if (e) e.preventDefault();
+    document.getElementById('ios-steps')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 </script>
 </body>

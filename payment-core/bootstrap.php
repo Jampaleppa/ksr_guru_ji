@@ -29,6 +29,7 @@ require_once __DIR__ . '/ReconciliationManager.php';
 require_once __DIR__ . '/RefundManager.php';
 require_once __DIR__ . '/SecurityManager.php';
 require_once __DIR__ . '/ReceiptGenerator.php';
+require_once __DIR__ . '/PaymentMethodEvaluator.php';
 require_once __DIR__ . '/PaymentRouter.php';
 require_once __DIR__ . '/PaymentSessionManager.php';
 require_once __DIR__ . '/PaymentManager.php';

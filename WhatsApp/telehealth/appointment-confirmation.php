@@ -153,7 +153,7 @@ try {
 
 <nav class="navbar" style="background: white; border-bottom:1px solid #E2E8F0;">
     <div class="container" style="display:flex; align-items:center; gap:12px;">
-        <img src="QR.png" alt="Logo" style="height:36px; width:36px; object-fit:contain; border-radius:6px;" onerror="this.style.display='none';">
+        <img src="../../company_logo.jpg" alt="KSR Guru Ji Logo" style="height:36px; width:36px; object-fit:contain; border-radius:6px;" onerror="this.style.display='none';">
         <a href="index.php" class="navbar-brand" style="font-weight:800; color:#0F172A;"><i class="fas fa-heartbeat" style="color:#2563EB;"></i> KSR GURU JI DOCTOR ASSIST</a>
     </div>
 </nav>

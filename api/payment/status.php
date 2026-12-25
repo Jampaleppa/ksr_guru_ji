@@ -16,15 +16,32 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     exit;
 }
 
-$paymentId = trim($_GET['pid'] ?? $_GET['payment_id'] ?? '');
+if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
+    @session_start();
+}
+
+$paymentId   = trim((string)($_GET['pid'] ?? $_GET['payment_id'] ?? ''));
+$statusToken = trim((string)($_GET['st'] ?? $_GET['token'] ?? $_SERVER['HTTP_X_STATUS_TOKEN'] ?? ''));
+
 if ($paymentId === '') {
     http_response_code(400);
     echo json_encode(['success' => false, 'error' => 'pid is required.']);
     exit;
 }
 
+if (
+    $statusToken === ''
+    && empty($_SESSION['user_id'])
+    && empty($_SESSION['admin_auth_id'])
+    && empty($_SESSION['ksr_guest_orders'])
+) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'error' => 'Authentication or valid status token required.']);
+    exit;
+}
+
 $stmt = $pdo->prepare(
-    "SELECT pt.payment_id, pt.status, pt.method, pt.amount_paise,
+    "SELECT pt.payment_id, pt.order_id, pt.status, pt.method, pt.amount_paise,
             pt.created_at, pt.verified_at, pt.customer_utr,
             o.order_number
      FROM payment_transactions pt
@@ -37,6 +54,16 @@ $row = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$row) {
     http_response_code(404);
     echo json_encode(['success' => false, 'error' => 'Payment not found.']);
+    exit;
+}
+
+$orderId = (int)$row['order_id'];
+if (
+    !SecurityManager::canAccessOrder($pdo, $orderId)
+    && !SecurityManager::validateStatusToken($statusToken, (string)$row['payment_id'], $orderId)
+) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'Access denied for this payment status.']);
     exit;
 }
 

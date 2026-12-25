@@ -16,12 +16,21 @@ header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
-$deliveryBoyId = (int) ($_SESSION['delivery_boy_id'] ?? $_SESSION['user_id'] ?? 0);
-$userRole      = $_SESSION['user_role'] ?? $_SESSION['delivery_boy_role'] ?? '';
+$userRole      = strtolower((string) ($_SESSION['user_role'] ?? $_SESSION['role'] ?? $_SESSION['delivery_boy_role'] ?? ''));
+$isAdminRole   = !empty($_SESSION['admin_auth_id']) || in_array($userRole, ['admin', 'super_admin', 'delivery_manager'], true);
+$isDeliveryRole = in_array($userRole, ['delivery', 'delivery_boy', 'delivery_partner'], true)
+    || (!empty($_SESSION['delivery_boy_id']) && !in_array($userRole, ['customer', 'user', 'patient'], true));
+$deliveryBoyId = (int) ($_SESSION['delivery_boy_id'] ?? $_SESSION['delivery_id'] ?? ($isDeliveryRole || $isAdminRole ? ($_SESSION['user_id'] ?? 0) : 0));
 
-if ($deliveryBoyId === 0) {
+if (empty($_SESSION['user_id']) && empty($_SESSION['delivery_boy_id']) && empty($_SESSION['delivery_id']) && empty($_SESSION['admin_auth_id'])) {
     http_response_code(401);
     echo json_encode(['success' => false, 'message' => 'Not authenticated']);
+    exit;
+}
+
+if (!$isAdminRole && (!$isDeliveryRole || $deliveryBoyId < 1)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Forbidden — delivery partner or admin role required.']);
     exit;
 }
 
@@ -109,13 +118,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $params  = [];
     $clauses = [];
 
-    // Filter by delivery boy
-    if ($reqBoyId > 0) {
-        // Allow if requesting own orders, or if admin/delivery_manager
-        if ($reqBoyId === $deliveryBoyId || in_array($userRole, ['admin', 'delivery_manager'], true)) {
-            $clauses[] = "o.delivery_boy_id = ?";
+    // Filter by delivery partner — non-admin callers are ALWAYS locked to their own partner ID
+    if ($isAdminRole) {
+        if ($reqBoyId > 0) {
+            $clauses[] = "(o.delivery_boy_id = ? OR o.driver_id = ?)";
+            $params[]  = $reqBoyId;
             $params[]  = $reqBoyId;
         }
+    } else {
+        $clauses[] = "(o.delivery_boy_id = ? OR o.driver_id = ?)";
+        $params[]  = $deliveryBoyId;
+        $params[]  = $deliveryBoyId;
     }
 
     // Filter by status
@@ -182,8 +195,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             'count'   => count($orders),
         ], JSON_UNESCAPED_UNICODE | JSON_NUMERIC_CHECK);
     } catch (PDOException $e) {
+        error_log('api/delivery_orders GET error: ' . $e->getMessage());
         http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'DB error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => 'Unable to load orders right now.']);
     }
     exit;
 }
@@ -191,6 +205,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
 // ── POST — Update order status ────────────────────────────────────────────────
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $body   = json_decode(file_get_contents('php://input'), true) ?? [];
+    $csrfSubmitted = trim((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $body['csrf_token'] ?? $_POST['csrf_token'] ?? ''));
+    $csrfExpected  = (string) ($_SESSION['ksr_csrf_token'] ?? '');
+    if ($csrfSubmitted === '' || $csrfExpected === '' || !hash_equals($csrfExpected, $csrfSubmitted)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Invalid or missing CSRF token.']);
+        exit;
+    }
+
     $action = $body['action'] ?? $_POST['action'] ?? '';
 
     if ($action === 'update_status') {
@@ -216,17 +238,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $statusCol = orderStatusCol($pdo);
 
         // Verify the order belongs to this delivery boy (or admin)
-        $checkStmt = $pdo->prepare("SELECT id, delivery_boy_id FROM orders WHERE id = ?");
+        $checkStmt = $pdo->prepare("SELECT id, driver_id, delivery_boy_id FROM orders WHERE id = ?");
         $checkStmt->execute([$orderId]);
         $orderRow = $checkStmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$orderRow) {
+            http_response_code(404);
             echo json_encode(['success' => false, 'message' => 'Order not found']);
             exit;
         }
 
-        if ((int) $orderRow['delivery_boy_id'] !== $deliveryBoyId
-            && !in_array($userRole, ['admin', 'delivery_manager'], true)) {
+        $isAssignedPartner = ((int) ($orderRow['delivery_boy_id'] ?? 0) === $deliveryBoyId)
+            || ((int) ($orderRow['driver_id'] ?? 0) === $deliveryBoyId);
+        if (!$isAssignedPartner && !$isAdminRole) {
             http_response_code(403);
             echo json_encode(['success' => false, 'message' => 'Not authorised to update this order']);
             exit;
@@ -270,9 +294,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'status'   => $newStatus,
             ]);
         } catch (PDOException $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('api/delivery_orders POST error: ' . $e->getMessage());
             http_response_code(500);
-            echo json_encode(['success' => false, 'message' => 'DB error: ' . $e->getMessage()]);
+            echo json_encode(['success' => false, 'message' => 'Unable to update order right now.']);
         }
         exit;
     }

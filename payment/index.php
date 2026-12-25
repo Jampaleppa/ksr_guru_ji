@@ -105,6 +105,14 @@ body{margin:0;background:#f4f7f6;font-family:'Segoe UI',system-ui,sans-serif;col
 .disabled-method{opacity:.52;cursor:not-allowed;background:#f9fafb}
 .err-banner{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:10px;padding:.75rem 1rem;margin-bottom:1rem;font-size:.88rem;display:flex;align-items:flex-start;gap:.55rem}
 .pill-tag{margin-left:auto;font-size:.72rem;background:#f3f4f6;color:#4b5563;padding:.22rem .55rem;border-radius:6px;white-space:nowrap;font-weight:600}
+.pill-tag.available{background:#dcfce7;color:#166534}
+.pill-tag.unavailable{background:#fee2e2;color:#991b1b}
+.pill-tag.warning{background:#ffedd5;color:#9a3412}
+.live-bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.75rem;font-size:.78rem;color:#6b7280;background:#f9fafb;padding:.5rem .75rem;border-radius:8px;border:1px solid #e5e7eb}
+.live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:6px}
+.live-dot.warn{background:#f59e0b}
+.live-dot.off{background:#ef4444}
+.refresh-link{background:#fff;border:1px solid #d1d5db;border-radius:16px;padding:.25rem .65rem;font-size:.74rem;font-weight:600;color:#1a7f4b;cursor:pointer}
 </style>
 </head>
 <body>
@@ -141,36 +149,48 @@ body{margin:0;background:#f4f7f6;font-family:'Segoe UI',system-ui,sans-serif;col
   </div>
 
   <!-- Payment Methods -->
-  <p style="font-weight:700;margin:0 0 .75rem;font-size:.95rem;">Select payment method:</p>
+  <p style="font-weight:700;margin:0 0 .5rem;font-size:.95rem;">Select payment method:</p>
+  <div class="live-bar" aria-live="polite">
+    <span><span class="live-dot" id="liveDot"></span><span id="liveStatusText">Checking live availability...</span></span>
+    <button type="button" class="refresh-link" id="refreshMethodsBtn"><i class="fas fa-sync-alt"></i> Refresh</button>
+  </div>
+  <div id="globalMaintBanner" class="err-banner" style="display:none;" role="alert">
+    <i class="fas fa-exclamation-triangle" style="margin-top:2px;"></i>
+    <span id="globalMaintText"></span>
+  </div>
   <form id="payForm" method="post" action="/payment/create_payment.php">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
     <input type="hidden" name="order_id"   value="<?= $orderId ?>">
     <input type="hidden" name="method"     id="selectedMethod" value="">
 
-    <div role="radiogroup" aria-label="Payment methods">
+    <div role="radiogroup" aria-label="Payment methods" id="methodsGroup">
     <?php foreach ($methods as $m): ?>
       <?php
         $code        = (string)$m['code'];
         $comingSoon  = in_array($code, ['card', 'net_banking', 'wallet'], true);
         $eligibility = $comingSoon ? ['eligible' => false, 'reason' => 'Coming Soon'] : $router->isMethodEligible($code, $amountPaise);
         $isDisabled  = $comingSoon || empty($eligibility['eligible']);
-        $tagText     = $comingSoon ? 'Coming Soon' : ($isDisabled ? 'Max ₹2,000' : '');
+        $tagText     = $comingSoon ? 'Coming Soon' : ($isDisabled ? 'Unavailable' : 'Available');
+        $tagClass    = $comingSoon ? '' : ($isDisabled ? 'unavailable' : 'available');
       ?>
       <button type="button"
               class="method-btn <?= $isDisabled ? 'disabled-method' : '' ?>"
+              data-code="<?= htmlspecialchars($code) ?>"
               <?= $isDisabled ? 'disabled aria-disabled="true"' : 'onclick="selectMethod(\'' . htmlspecialchars($code, ENT_QUOTES) . '\', this)"' ?>
               aria-checked="false" role="radio">
         <i class="fas <?= htmlspecialchars($m['icon']) ?>"></i>
         <span class="method-meta">
           <strong><?= htmlspecialchars($m['label']) ?></strong>
           <?php if ($isDisabled && !$comingSoon): ?>
-            <small style="color:#b45309;"><?= htmlspecialchars($eligibility['reason']) ?></small>
+            <small class="method-desc" style="color:#b45309;"><?= htmlspecialchars($eligibility['reason']) ?></small>
           <?php elseif (!empty($m['description'])): ?>
-            <small><?= htmlspecialchars($m['description']) ?></small>
+            <small class="method-desc"><?= htmlspecialchars($m['description']) ?></small>
+          <?php else: ?>
+            <small class="method-desc"></small>
           <?php endif; ?>
         </span>
         <?php if ($tagText !== ''): ?>
-          <span class="pill-tag"><?= htmlspecialchars($tagText) ?></span>
+          <span class="pill-tag <?= $tagClass ?>"><?= htmlspecialchars($tagText) ?></span>
         <?php endif; ?>
       </button>
     <?php endforeach; ?>
@@ -188,7 +208,11 @@ body{margin:0;background:#f4f7f6;font-family:'Segoe UI',system-ui,sans-serif;col
 </div>
 
 <script>
+const ORDER_ID = <?= (int)$orderId ?>;
+const TOTAL_DISPLAY = <?= json_encode($total) ?>;
+
 function selectMethod(code, el) {
+  if (!el || el.classList.contains('disabled-method') || el.disabled) return;
   document.querySelectorAll('.method-btn:not(.disabled-method)').forEach(b => {
     b.classList.remove('selected');
     b.setAttribute('aria-checked', 'false');
@@ -201,6 +225,113 @@ function selectMethod(code, el) {
   btn.disabled = false;
   btn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Pay via ' + el.querySelector('strong').textContent + '</span>';
 }
+
+function getBadgeMeta(m) {
+  if (m.available) {
+    return m.gateway_mode === 'test'
+      ? { text: 'Test Mode', cls: 'warning' }
+      : { text: 'Available', cls: 'available' };
+  }
+  const rc = String(m.reason_code || '').toUpperCase();
+  if (rc === 'ABOVE_MAX_AMOUNT' || rc === 'BELOW_MIN_AMOUNT') return { text: 'Limit Exceeded', cls: 'warning' };
+  if (rc === 'MAINTENANCE' || rc === 'METHOD_MAINTENANCE' || rc === 'CUTOFF_WINDOW' || rc === 'METHOD_CUTOFF') return { text: 'Maintenance', cls: 'warning' };
+  if (rc === 'GATEWAY_UNCONFIGURED') return { text: 'Offline', cls: 'unavailable' };
+  return { text: 'Unavailable', cls: 'unavailable' };
+}
+
+async function refreshLiveMethods() {
+  try {
+    const res = await fetch('/api/payment/methods.php?order_id=' + encodeURIComponent(ORDER_ID) + '&only_available=0', {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.success || !Array.isArray(data.methods)) return;
+
+    const byCode = {};
+    data.methods.forEach(m => { byCode[String(m.code || '').toLowerCase()] = m; });
+
+    const selected = document.getElementById('selectedMethod').value;
+    document.querySelectorAll('#methodsGroup .method-btn[data-code]').forEach(btn => {
+      const code = btn.getAttribute('data-code');
+      const m = byCode[code];
+      if (!m) return;
+
+      const badge = getBadgeMeta(m);
+      const pill = btn.querySelector('.pill-tag');
+      const desc = btn.querySelector('.method-desc');
+
+      if (pill) {
+        pill.className = 'pill-tag ' + badge.cls;
+        pill.textContent = badge.text;
+      }
+
+      if (m.available) {
+        btn.classList.remove('disabled-method');
+        btn.disabled = false;
+        btn.setAttribute('aria-disabled', 'false');
+        btn.setAttribute('onclick', `selectMethod('${code}', this)`);
+        if (desc) {
+          desc.style.color = '#6b7280';
+          desc.textContent = m.condition_message || m.description || '';
+        }
+      } else {
+        btn.classList.add('disabled-method');
+        btn.classList.remove('selected');
+        btn.disabled = true;
+        btn.setAttribute('aria-disabled', 'true');
+        btn.setAttribute('aria-checked', 'false');
+        btn.removeAttribute('onclick');
+        if (desc) {
+          desc.style.color = '#b45309';
+          desc.textContent = m.reason || m.condition_message || 'Currently unavailable';
+        }
+      }
+    });
+
+    if (selected && byCode[selected] && !byCode[selected].available) {
+      document.getElementById('selectedMethod').value = '';
+      const proceedBtn = document.getElementById('proceedBtn');
+      proceedBtn.disabled = true;
+      proceedBtn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Continue to Pay ' + TOTAL_DISPLAY + '</span>';
+      document.getElementById('clientErr').style.display = 'flex';
+      document.getElementById('clientErr').querySelector('span').textContent = byCode[selected].reason || 'Selected payment method is no longer available.';
+    }
+
+    const health = data.health || {};
+    const dot = document.getElementById('liveDot');
+    const txt = document.getElementById('liveStatusText');
+    const maint = document.getElementById('globalMaintBanner');
+    const maintTxt = document.getElementById('globalMaintText');
+    const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const avail = Number(health.available_count || 0);
+    const total = Number(health.total_count || data.methods.length);
+
+    if (health.maintenance_mode || avail === 0) {
+      if (dot) dot.className = 'live-dot off';
+      if (txt) txt.textContent = 'Payments paused · ' + nowStr;
+      if (maint && maintTxt) {
+        maintTxt.textContent = health.maintenance_msg || 'All payment methods are temporarily unavailable.';
+        maint.style.display = 'flex';
+      }
+    } else {
+      if (dot) dot.className = avail < total ? 'live-dot warn' : 'live-dot';
+      if (txt) txt.textContent = 'Live · ' + avail + ' of ' + total + ' available · ' + nowStr;
+      if (maint) maint.style.display = 'none';
+    }
+  } catch (_) {}
+}
+
+document.getElementById('refreshMethodsBtn')?.addEventListener('click', refreshLiveMethods);
+window.addEventListener('focus', refreshLiveMethods);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshLiveMethods();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') refreshLiveMethods();
+}, 30000);
+refreshLiveMethods();
 
 document.getElementById('payForm').addEventListener('submit', function(e) {
   if (!document.getElementById('selectedMethod').value) {

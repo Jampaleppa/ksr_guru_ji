@@ -91,8 +91,10 @@ $aliases = [
     'cart/checkout.php' => 'checkout.php',
     'checkout' => 'checkout.php',
     'checkout/' => 'checkout.php',
-    'final-suggestion-box.php' => 'suggestion-box.php',
-    'final-suggestion-box' => 'suggestion-box.php',
+    'final-suggestion-box.php' => 'suggestion-box-unified.php',
+    'final-suggestion-box' => 'suggestion-box-unified.php',
+    'suggestion-box.php' => 'suggestion-box-unified.php',
+    'suggestion-box' => 'suggestion-box-unified.php',
     // ── Canonical category URL aliases ──────────────────────────────────────
     'categories/air-fresheners' => 'categories/air-fresheners.php',
     'categories/cleaning-products' => 'categories/cleaning-products.php',
@@ -233,22 +235,43 @@ if (preg_match('#^(google[a-z0-9]{8,48}\.html)$#i', $cleanPath, $gvMatch)) {
 // Serve binary app downloads (APK, AAB, MobileConfig)
 if (preg_match('#^downloads/(.+\.(apk|aab|mobileconfig))$#i', $cleanPath, $dlMatch)) {
     $dlFile = $rootDir . '/' . $cleanPath;
-    if (is_file($dlFile)) {
-        $ext = strtolower($dlMatch[2]);
+    $ext = strtolower($dlMatch[2]);
+    if (is_file($rootDir . '/downloads/package_helper.php')) {
+        require_once $rootDir . '/downloads/package_helper.php';
+    }
+    $check = ['valid' => is_file($dlFile), 'reason' => 'Package validation helper unavailable'];
+    if ($ext === 'apk' && function_exists('ksr_validate_android_apk')) {
+        $check = ksr_validate_android_apk($dlFile);
+    } elseif ($ext === 'aab' && function_exists('ksr_validate_android_aab')) {
+        $check = ksr_validate_android_aab($dlFile);
+    } elseif ($ext === 'mobileconfig' && function_exists('ksr_validate_ios_mobileconfig')) {
+        $check = ksr_validate_ios_mobileconfig($dlFile);
+    }
+
+    if (is_file($dlFile) && !empty($check['valid'])) {
         $mimeMap = [
             'apk'          => 'application/vnd.android.package-archive',
-            'aab'          => 'application/x-authorware-bin',
+            'aab'          => 'application/octet-stream',
             'mobileconfig' => 'application/x-apple-aspen-config',
         ];
+        @ini_set('zlib.output_compression', 'Off');
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
         header('Content-Type: ' . ($mimeMap[$ext] ?? 'application/octet-stream'));
         header('Content-Disposition: attachment; filename="' . basename($dlFile) . '"');
+        header('X-Content-Type-Options: nosniff');
         header('Content-Length: ' . filesize($dlFile));
         header('Cache-Control: no-store');
         readfile($dlFile);
     } else {
         http_response_code(404);
-        header('Content-Type: application/json');
-        echo json_encode(['error' => 'Download not found: ' . $dlMatch[1]]);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode([
+            'error'   => 'Package unavailable: ' . $dlMatch[1],
+            'reason'  => $check['reason'] ?? 'Not found or invalid package',
+            'pwa_url' => '/download-app.php#android-steps',
+        ], JSON_UNESCAPED_UNICODE);
     }
     exit(0);
 }

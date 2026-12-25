@@ -1,3 +1,37 @@
+<?php
+$_ksrHeaderCartCount = 0;
+if (session_status() === PHP_SESSION_ACTIVE) {
+    if (function_exists('ksrCartGetState')) {
+        try {
+            $_ksrHeaderState = ksrCartGetState(null);
+            $_ksrHeaderCartCount = (int)($_ksrHeaderState['cartCount'] ?? 0);
+        } catch (Throwable $e) {
+            $_ksrHeaderCartCount = (!empty($_SESSION['cart']) && is_array($_SESSION['cart']))
+                ? (int)array_sum(array_column($_SESSION['cart'], 'qty'))
+                : (isset($cartCount) ? (int)$cartCount : 0);
+        }
+    } elseif (!empty($_SESSION['cart']) && is_array($_SESSION['cart'])) {
+        $_ksrHeaderCartCount = (int)array_sum(array_column($_SESSION['cart'], 'qty'));
+    } elseif (isset($cartCount)) {
+        $_ksrHeaderCartCount = (int)$cartCount;
+    }
+} elseif (isset($cartCount)) {
+    $_ksrHeaderCartCount = (int)$cartCount;
+}
+
+$_ksrHeaderCsrf = '';
+if (session_status() === PHP_SESSION_ACTIVE && function_exists('ksrCsrfToken')) {
+    $_ksrHeaderCsrf = (string)ksrCsrfToken();
+} elseif (!empty($_SESSION['csrf_token']) && is_string($_SESSION['csrf_token'])) {
+    $_ksrHeaderCsrf = $_SESSION['csrf_token'];
+} elseif (!headers_sent() && function_exists('ksrCsrfToken')) {
+    $_ksrHeaderCsrf = (string)ksrCsrfToken();
+}
+?>
+<?php if ($_ksrHeaderCsrf !== ''): ?>
+<meta name="ksr-csrf-token" content="<?= htmlspecialchars($_ksrHeaderCsrf, ENT_QUOTES, 'UTF-8') ?>" />
+<script>window.KSR_CSRF_TOKEN = window.KSR_CSRF_TOKEN || <?= json_encode($_ksrHeaderCsrf, JSON_UNESCAPED_SLASHES) ?>;</script>
+<?php endif; ?>
 <header class="header">
     <div class="container">
         <nav class="navbar">
@@ -30,6 +64,7 @@
                 <a href="/categories/ready-to-eat.php" class="nav-link"><i class="fas fa-bowl-food"></i> Ready to Eat</a>
                 <a href="/WhatsApp/telehealth/medicine/tablet.php" class="nav-link"><i class="fas fa-medkit"></i> Medicines</a>
                 <a href="/categories/parcels.php" class="nav-link"><i class="fas fa-box"></i> Parcel Delivery</a>
+                <a href="/b2b/marketplace.php" class="nav-link"><i class="fas fa-store"></i> B2B 10K Shops</a>
                 <a href="/download-app.php" class="nav-link" style="color:var(--color-primary,#0f7b3a);font-weight:700;"><i class="fas fa-mobile-screen"></i> Download App</a>
             </div>
 
@@ -44,7 +79,7 @@
                 <a href="/cart.php" class="cart-link" id="cartLink">
                     <i class="fas fa-shopping-cart"></i>
                     <span class="cart-text">Cart</span>
-                    <span class="cart-badge" id="cartCount"><?= isset($cartCount) ? (int)$cartCount : (isset($_SESSION['cart']) ? array_sum(array_column($_SESSION['cart'], 'qty')) : 0) ?></span>
+                    <span class="cart-badge" id="cartCount"><?= (int)$_ksrHeaderCartCount ?></span>
                 </a>
 
                 <!-- User Dropdown -->
@@ -58,7 +93,7 @@
                         <a href="/admin/index.php"><i class="fas fa-user-cog"></i> Admin</a>
                         <a href="/delivery/index.php"><i class="fas fa-truck"></i> Delivery</a>
                         <a href="/WhatsApp/telehealth/index.php"><i class="fas fa-stethoscope"></i> Doctor Assist</a>
-                        <a href="/download-app.php"><i class="fas fa-download"></i> Download App (APK)</a>
+                        <a href="/download-app.php"><i class="fas fa-download"></i> Install App (Android / iOS)</a>
                     </div>
                 </div>
 

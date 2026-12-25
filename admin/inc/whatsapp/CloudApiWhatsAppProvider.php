@@ -20,6 +20,8 @@ class CloudApiWhatsAppProvider implements WhatsAppProviderInterface
     private string $apiVersion;
     private string $otpTemplateName;
     private string $otpTemplateLanguage;
+    private string $digestTemplateName;
+    private string $digestTemplateLanguage;
     private ?Closure $transport;
     private string $lastErrorCode = '';
 
@@ -29,14 +31,71 @@ class CloudApiWhatsAppProvider implements WhatsAppProviderInterface
         string $apiVersion = 'v25.0',
         string $otpTemplateName = '',
         string $otpTemplateLanguage = 'en_US',
-        ?callable $transport = null
+        ?callable $transport = null,
+        string $digestTemplateName = '',
+        string $digestTemplateLanguage = 'en_US'
     ) {
         $this->phoneNumberId = $phoneNumberId;
         $this->accessToken   = $accessToken;
         $this->apiVersion    = $apiVersion;
         $this->otpTemplateName = $otpTemplateName;
         $this->otpTemplateLanguage = $otpTemplateLanguage;
+        $this->digestTemplateName = $digestTemplateName;
+        $this->digestTemplateLanguage = $digestTemplateLanguage;
         $this->transport = $transport === null ? null : Closure::fromCallable($transport);
+    }
+
+    /** Send an approved business-initiated digest template with the full summary in {{1}}. */
+    public function sendDigestMessage(string $to, string $message): bool
+    {
+        if ($this->digestTemplateName === '' || $this->digestTemplateLanguage === '') {
+            $this->lastErrorCode = 'B2B_DIGEST_TEMPLATE_CONFIGURATION_MISSING';
+            return false;
+        }
+        if (trim($message) === '' || mb_strlen($message, 'UTF-8') > 950) {
+            $this->lastErrorCode = 'B2B_DIGEST_MESSAGE_INVALID';
+            return false;
+        }
+
+        $bodyText = preg_replace('/^\*KSR GURU JI - Shop Update\*\R+/', '', $message, 1) ?? $message;
+        $bodyText = self::sanitizeTemplateParameter($bodyText);
+        if ($bodyText === '') {
+            $this->lastErrorCode = 'B2B_DIGEST_MESSAGE_INVALID';
+            return false;
+        }
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type'    => 'individual',
+            'to'                 => preg_replace('/[^0-9]/', '', $to),
+            'type'               => 'template',
+            'template'           => [
+                'name'       => $this->digestTemplateName,
+                'language'   => ['code' => $this->digestTemplateLanguage],
+                'components' => [[
+                    'type'       => 'body',
+                    'parameters' => [['type' => 'text', 'text' => $bodyText]],
+                ]],
+            ],
+        ];
+        return $this->sendPayload($to, $payload);
+    }
+
+    /**
+     * Sanitize a template parameter so Meta Cloud API never rejects newlines,
+     * tabs, or >4 consecutive spaces (#132018).
+     */
+    private static function sanitizeTemplateParameter(string $text): string
+    {
+        $clean = str_replace("\t", ' ', $text);
+        $clean = preg_replace('/\s*\R+\s*/u', ' | ', trim($clean)) ?? trim($clean);
+        $clean = preg_replace('/ {2,}/', ' ', $clean) ?? $clean;
+        $clean = preg_replace('/(?:\s*\|\s*){2,}/', ' | ', $clean) ?? $clean;
+        $clean = trim($clean, " \t\n\r\0\x0B|");
+        $clean = trim($clean);
+        if (mb_strlen($clean, 'UTF-8') > 1000) {
+            $clean = rtrim(mb_substr($clean, 0, 997, 'UTF-8')) . '...';
+        }
+        return $clean;
     }
 
     public function sendMessage(string $to, string $message): bool

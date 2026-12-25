@@ -295,7 +295,7 @@ function getProducts(string $category = '', string $search = ''): array
         $sql = "SELECT p.*, c.name AS category_name
                 FROM products p
                 LEFT JOIN categories c ON p.category_id = c.id
-                WHERE 1=1";
+                WHERE p.status = 1";
         $types = '';
         $params = [];
 
@@ -343,7 +343,7 @@ function getProducts(string $category = '', string $search = ''): array
             $sql = "SELECT p.*, c.name AS category_name
                     FROM products p
                     LEFT JOIN categories c ON p.category_id = c.id
-                    WHERE 1=1";
+                    WHERE p.status = 1";
             $params = [];
             if ($category !== '') {
                 $sql .= " AND (p.category_id = ? OR p.category = ?)";
@@ -381,7 +381,7 @@ function getProductById(int $id): ?array
             "SELECT p.*, c.name AS category_name
              FROM products p
              LEFT JOIN categories c ON p.category_id = c.id
-             WHERE p.id = ?"
+             WHERE p.id = ? AND p.status = 1"
         );
         if ($stmt) {
             $stmt->bind_param("i", $id);
@@ -399,13 +399,21 @@ function getProductById(int $id): ?array
                 "SELECT p.*, c.name AS category_name
                  FROM products p
                  LEFT JOIN categories c ON p.category_id = c.id
-                 WHERE p.id = ? LIMIT 1"
+                 WHERE p.id = ? AND p.status = 1 LIMIT 1"
             );
             $stmt->execute([$id]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($row) return ksrEnrichStoreProductImages($row);
         } catch (Throwable $e) {
         }
+    }
+    try {
+        // Do not expose ID-based fallback products when a DB connection is
+        // available but that ID is absent or disabled in the real catalog.
+        getDBConnection();
+        return null;
+    } catch (Throwable $e) {
+        // Offline catalog fallback is only permitted if DB access is absent.
     }
     foreach (getStoreFallbackProducts() as $p) {
         if ((int)$p['id'] === (int)$id) return $p;

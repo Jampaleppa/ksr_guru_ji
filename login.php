@@ -3,11 +3,8 @@
 // login.php - Unified Login Page · KSR GURU JI
 // Role-based routing: admin → admin/, delivery_boy → delivery/, customer → index.php
 // ============================================================
-require_once 'config.php';
-
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/session.php';
 
 // If already logged in, redirect based on role
 if (isset($_SESSION['user_id'])) {
@@ -571,7 +568,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             </div>
             <div class="brand-name">KSR GURU JI</div>
             <div class="brand-tagline">Everything Your Family Needs, Every Day</div>
-            <div class="login-title">Sign in to your account</div>
+            <h1>Sign in to your account</h1>
         </div>
 
         <!-- Error / Success -->
@@ -598,7 +595,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     <input type="email" id="email" name="email"
                            placeholder="you@example.com"
                            value="<?php echo htmlspecialchars($_POST['email'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
-                           required autofocus autocomplete="email" />
+                           required autocomplete="email" />
                     <i class="fas fa-at field-icon"></i>
                 </div>
             </div>
@@ -640,7 +637,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 </div>
                 <span>Admin Panel</span>
             </a>
-            <a href="delivery/delivery-boy.php?page=login" class="role-chip">
+            <a href="/delivery/login.php" class="role-chip">
                 <div class="chip-icon" style="background: rgba(139,92,246,0.1); color: #8b5cf6;">
                     <i class="fas fa-truck"></i>
                 </div>

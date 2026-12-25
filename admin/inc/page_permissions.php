@@ -53,9 +53,10 @@ if (!defined('ADMIN_PAGE_PERMISSION_MAP')) {
         'payments'     => 'payments.view',
         'delivery'     => 'delivery.view',
         'refunds'      => 'payments.view',
-        'suppliers'    => 'customers.view',
-        'b2b'          => 'customers.view',
-        'inventory'    => 'inventory.view',
+        'suppliers'       => 'customers.view',
+        'b2b'             => 'customers.view',
+        'b2b-marketplace' => 'customers.view',
+        'inventory'       => 'inventory.view',
         'pricing'      => 'products.view',
         'suggestions'  => 'products.view',
         'payments_dashboard' => 'payments.view',
@@ -176,6 +177,24 @@ if (!defined('ADMIN_ACTION_OVERRIDES')) {
             'approve' => 'customers.edit',
             'deny'    => 'customers.edit',
         ],
+
+        // B2B wholesale & 10K shop marketplace moderation / digest dispatch.
+        'b2b' => [
+            'review_shop' => 'customers.edit',
+            'approve'     => 'customers.edit',
+            'reject'      => 'customers.edit',
+            'revoke'      => 'customers.edit',
+        ],
+        'b2b-marketplace' => [
+            'review_shop'    => 'customers.edit',
+            'review_product' => 'customers.edit',
+            'send_digest'    => 'customers.edit',
+            'approve'        => 'customers.edit',
+            'reject'         => 'customers.edit',
+            'revoke'         => 'customers.edit',
+            'under_review'   => 'customers.edit',
+            'edit'           => 'customers.edit',
+        ],
     ]);
 }
 
@@ -287,7 +306,7 @@ if (!function_exists('admin_page_requires_edit_for_post')) {
      */
     function admin_page_requires_edit_for_post(string $page): bool
     {
-        return in_array($page, ['settings', 'maintenance'], true);
+        return in_array($page, ['settings', 'maintenance', 'b2b', 'b2b-marketplace'], true);
     }
 }
 
@@ -308,6 +327,8 @@ if (!function_exists('admin_page_options')) {
             'delivery'     => 'Delivery',
             'users'        => 'Users',
             'customers'    => 'Customers',
+            'b2b'          => 'B2B Wholesale',
+            'b2b-marketplace' => 'B2B 10K Marketplace',
             'account_deletions' => 'Account Deletion Requests',
             'notification' => 'Notifications',
             'whatsapp'     => 'WhatsApp Command Center',

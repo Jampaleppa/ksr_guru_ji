@@ -91,11 +91,20 @@ th{background:#f5f5f5;font-weight:600}
 
 <script>
 async function doRefundAction(refundId, action) {
-  if (!confirm(action === 'approve' ? 'Approve this refund?' : 'Mark refund as completed?')) return;
   const fd = new FormData();
   fd.append('csrf_token','<?= htmlspecialchars($csrf) ?>');
   fd.append('refund_id', refundId);
   fd.append('action', action);
+  if (action === 'complete') {
+    const bankRef = prompt('Enter the verified Bank / Provider Refund Reference (UTR or Razorpay refund ID):');
+    if (!bankRef || !bankRef.trim()) {
+      alert('Transfer reference is required before marking a refund completed.');
+      return;
+    }
+    fd.append('bank_ref', bankRef.trim());
+  } else if (!confirm('Approve this refund?')) {
+    return;
+  }
   const r = await fetch('/api/payment/refund.php', {method:'POST', body:fd});
   const d = await r.json();
   alert(d.message || d.error);

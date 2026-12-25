@@ -3,11 +3,10 @@
 // personal-care.php - Dynamic Personal Care page
 // ============================================================
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../functions.php';
 // Start session for cart
-if (session_status() === PHP_SESSION_NONE) {
-  session_start();
-}
+ksrEnsureSessionStarted();
 // Initialize cart if not exists
 if (!isset($_SESSION['cart'])) {
   $_SESSION['cart'] = [];
@@ -527,45 +526,142 @@ if (empty($productsData)) {
           buttonText: getDescriptiveButtonText(nameEn)
         };
       });
-      // ----- CART STATE (localStorage, but we also sync via AJAX to server) -----
-      let cart = JSON.parse(localStorage.getItem('glowCartNew')) || [];
+      // ----- CART STATE -----
+      let cart = [];
+      const _pendingAdds = new Set();
       let activeCategory = 'all';
       let searchTerm = '';
       const productGridEl = document.getElementById('productGrid');
       const cartCountSpan = document.getElementById('cartCount');
+      const cartLink = document.getElementById('cartLink');
       const searchInput = document.getElementById('searchInput');
       const filterPills = document.querySelectorAll('.pill');
-      // ----- UPDATE CART BADGE -----
-      function updateCartBadge() {
-        const totalQty = cart.reduce((sum, i) => sum + (i.qty || 0), 0);
-        cartCountSpan.innerText = totalQty;
-        localStorage.setItem('glowCartNew', JSON.stringify(cart));
+      // ----- CART HELPERS -----
+      function applyCartState(data) {
+        if (!data) return;
+        if (data.csrf_token) window.KSR_CSRF_TOKEN = data.csrf_token;
+        const cartArr = Array.isArray(data)
+          ? data
+          : (Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {}));
+        cart = cartArr;
+        updateCartBadge(typeof data.cartCount === 'number' ? data.cartCount : undefined);
       }
-      // ----- ADD TO CART (local + server sync) -----
-      function addToCart(productId) {
+      function loadCart() {
+        if (window.KSRCart && typeof window.KSRCart.hydrateFromServer === 'function') {
+          window.KSRCart.hydrateFromServer(true).then(applyCartState).catch(console.error);
+          return;
+        }
+        fetch('/update_cart.php?action=get', { credentials: 'same-origin', cache: 'no-store' })
+          .then(res => res.json())
+          .then(applyCartState)
+          .catch(console.error);
+      }
+      function updateCartBadge(serverCount) {
+        if (window.KSRCart && typeof window.KSRCart.syncBadges === 'function') {
+          window.KSRCart.syncBadges(serverCount, cart);
+          return;
+        }
+        const totalQty = (typeof serverCount === 'number')
+          ? serverCount
+          : cart.reduce((sum, i) => sum + (Number(i.qty || i.quantity || 1) || 0), 0);
+        document.querySelectorAll('#cartCount, .cart-count, .cart-badge, #cartBadgeCount, #bottomNavCartBadge').forEach(b => {
+          if (b.id === 'bottomNavCartBadge') {
+            b.innerText = totalQty;
+            b.style.display = totalQty > 0 ? 'flex' : 'none';
+          } else {
+            b.innerText = totalQty;
+          }
+        });
+        if (cartCountSpan) cartCountSpan.innerText = totalQty;
+      }
+      function openCart() {
+        if (typeof window.openCartDrawer === 'function') {
+          window.openCartDrawer();
+        } else {
+          window.location.href = '/cart.php';
+        }
+      }
+      function closeCart() {
+        if (typeof window.closeCartDrawer === 'function') {
+          window.closeCartDrawer();
+        }
+      }
+      // ----- ADD TO CART -----
+      function addToCart(productId, triggerBtn) {
+        const ev = (typeof window !== 'undefined' ? window.event : null);
+        const activeBtn = triggerBtn
+          || (ev && ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button') : null)
+          || document.querySelector(`button.descriptive-cart-btn[data-id="${productId}"]`);
+
         let product = null;
         if (typeof products !== 'undefined' && Array.isArray(products)) {
-          product = products.find(p => p.id === productId);
+          product = products.find(p => String(p.id) === String(productId));
         } else if (typeof productsData !== 'undefined' && Array.isArray(productsData)) {
-          product = productsData.find(p => p.id === productId);
+          product = productsData.find(p => String(p.id) === String(productId));
         } else if (typeof productDatabase !== 'undefined' && Array.isArray(productDatabase)) {
-          product = productDatabase.find(p => p.id === productId);
+          product = productDatabase.find(p => String(p.id) === String(productId));
         }
+
+        const payload = {
+          id: productId,
+          qty: 1,
+          store: 'personal-care',
+          variant: '',
+          price: product ? (product.price || 0) : 0,
+          name: product ? (product.name || product.nameEn || '') : '',
+          image: product ? (product.image || product.imageUrl || product.image_url || '') : '',
+          kn: product ? (product.kn || product.nameKn || product.knName || product.kn_name || '') : '',
+          button: activeBtn,
+          openDrawer: true
+        };
+
+        if (window.KSRCart && typeof window.KSRCart.add === 'function') {
+          window.KSRCart.add(payload)
+            .then(data => {
+              if (data && data.in_flight) return;
+              if (data && data.success) {
+                applyCartState(data);
+              } else {
+                alert((data && data.error) || 'Failed to add product to cart');
+              }
+            })
+            .catch(err => {
+              console.error(err);
+              alert('Error adding product to cart.');
+            });
+          return;
+        }
+
+        const lockKey = `${productId}||personal-care`;
+        if (_pendingAdds.has(lockKey) || (activeBtn && activeBtn.dataset && activeBtn.dataset.ksrAddBusy === '1')) {
+          return;
+        }
+        _pendingAdds.add(lockKey);
+        if (activeBtn && activeBtn.dataset) {
+          activeBtn.dataset.ksrAddBusy = '1';
+          activeBtn.disabled = true;
+        }
+
         const formData = new FormData();
         formData.append('id', productId);
         formData.append('qty', 1);
+        formData.append('store', 'personal-care');
         if (product) {
-          formData.append('name', product.name || product.nameEn || '');
-          formData.append('kn', product.kn || product.nameKn || product.knName || product.kn_name || '');
-          formData.append('price', product.price || 0);
-          formData.append('custom_price', product.price || 0);
-          formData.append('image', product.image || product.imageUrl || product.image_url || '');
+          formData.append('name', payload.name);
+          formData.append('kn', payload.kn);
+          formData.append('price', payload.price);
+          formData.append('image', payload.image);
         }
-        fetch('../cart/add_cart.php', {
+        const csrf = window.KSR_CSRF_TOKEN || (document.querySelector('meta[name="ksr-csrf-token"]')?.getAttribute('content') || '');
+        if (csrf) formData.append('csrf_token', csrf);
+
+        fetch('/add_cart.php', {
             method: 'POST',
             body: formData,
+            credentials: 'same-origin',
             headers: {
-              'X-Requested-With': 'XMLHttpRequest'
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(csrf ? { 'X-CSRF-Token': csrf } : {})
             }
           })
           .then(res => res.text())
@@ -584,20 +680,8 @@ if (empty($productsData)) {
               return;
             }
             if (data.success) {
-              const cartArr = Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {});
-              if (typeof cart !== "undefined") {
-                cart = cartArr;
-              } else {
-                window.cart = cartArr;
-              }
-              const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge, #cartBadgeCount");
-              const totalCount = data.cartCount || cartArr.reduce((acc, i) => acc + (parseInt(i.qty) || 1), 0);
-              badges.forEach(b => {
-                b.innerText = totalCount || "";
-              });
-              if (typeof openCart === "function") {
-                openCart();
-              }
+              applyCartState(data);
+              openCart();
             } else {
               alert(data.error || 'Failed to add product to cart');
             }
@@ -605,6 +689,15 @@ if (empty($productsData)) {
           .catch(err => {
             console.error(err);
             alert("Error adding product to cart.");
+          })
+          .finally(() => {
+            _pendingAdds.delete(lockKey);
+            if (activeBtn && activeBtn.dataset) {
+              setTimeout(() => {
+                activeBtn.disabled = false;
+                delete activeBtn.dataset.ksrAddBusy;
+              }, 320);
+            }
           });
       }
       // ----- RENDER PRODUCTS -----

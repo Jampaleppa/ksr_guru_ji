@@ -3,11 +3,10 @@
 // ready-to-eat.php - Dynamic Ready To Eat page
 // ============================================================
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../functions.php';
 // Start session for cart
-if (session_status() === PHP_SESSION_NONE) {
-  session_start();
-}
+ksrEnsureSessionStarted();
 // Initialize cart if not exists
 if (!isset($_SESSION['cart'])) {
   $_SESSION['cart'] = [];
@@ -525,6 +524,11 @@ if (true) {
   <script src="gallery.js"></script>
   <link rel="stylesheet" href="../index.css">
   <link rel="stylesheet" href="../mobile-app.css?v=3.0" />
+  <?php $_ksrPageCsrf = function_exists('ksrCsrfToken') ? (string)ksrCsrfToken() : ''; ?>
+  <?php if ($_ksrPageCsrf !== ''): ?>
+  <meta name="ksr-csrf-token" content="<?= htmlspecialchars($_ksrPageCsrf, ENT_QUOTES, 'UTF-8') ?>" />
+  <script>window.KSR_CSRF_TOKEN = window.KSR_CSRF_TOKEN || <?= json_encode($_ksrPageCsrf, JSON_UNESCAPED_SLASHES) ?>;</script>
+  <?php endif; ?>
 </head>
 
 <body>
@@ -613,12 +617,14 @@ if (true) {
           description: p.description || getShortDescription(p.name, p.category)
         };
       });
-      // ----- CART STATE (localStorage, but we also sync via AJAX to server) -----
-      let cart = JSON.parse(localStorage.getItem('glowCartNew')) || [];
+      // ----- CART STATE -----
+      let cart = [];
+      const _pendingAdds = new Set();
       let activeCategory = 'all';
       let searchTerm = '';
       const grid = document.getElementById('productGrid');
       const cartCountSpan = document.getElementById('cartCount');
+      const cartLink = document.getElementById('cartLink');
       const searchInput = document.getElementById('searchInput');
       const filterContainer = document.getElementById('filterPills');
       // Build filter pills dynamically
@@ -648,37 +654,139 @@ if (true) {
         const label = categoryLabels[cat] || cat;
         return `<div class="pill ${cat === 'all' ? 'active' : ''}" data-category="${cat}">${label}</div>`;
       }).join('');
-      // ----- UPDATE CART BADGE -----
-      function updateCartBadge() {
-        const totalQty = cart.reduce((sum, i) => sum + (i.qty || 0), 0);
-        cartCountSpan.innerText = totalQty;
-        localStorage.setItem('glowCartNew', JSON.stringify(cart));
+      // ----- CART HELPERS -----
+      function escapeHtmlCart(str) {
+        return String(str ?? '').replace(/[&<>"']/g, function(ch) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch;
+        });
       }
-      // ----- ADD TO CART (local + server sync) -----
-      function addToCart(productId) {
+      function resolveCartImageSrc(raw) {
+        if (!raw) return '';
+        const s = String(raw).trim().replace(/\\/g, '/');
+        if (!s) return '';
+        if (s.startsWith('http') || s.startsWith('data:') || s.startsWith('/') || s.startsWith('../')) {
+          return s;
+        }
+        return '../' + s.replace(/^\/+/, '');
+      }
+      function applyCartState(data) {
+        if (!data) return;
+        if (data.csrf_token) window.KSR_CSRF_TOKEN = data.csrf_token;
+        const cartArr = Array.isArray(data)
+          ? data
+          : (Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {}));
+        cart = cartArr;
+        updateCartBadge(typeof data.cartCount === 'number' ? data.cartCount : undefined);
+        const sidebar = document.getElementById('cartSidebar');
+        if (sidebar && sidebar.classList.contains('open')) {
+          renderCartItems();
+        }
+      }
+      function loadCart() {
+        if (window.KSRCart && typeof window.KSRCart.hydrateFromServer === 'function') {
+          window.KSRCart.hydrateFromServer(true).then(applyCartState).catch(console.error);
+          return;
+        }
+        fetch('/update_cart.php?action=get', { credentials: 'same-origin', cache: 'no-store' })
+          .then(res => res.json())
+          .then(applyCartState)
+          .catch(console.error);
+      }
+      function updateCartBadge(serverCount) {
+        if (window.KSRCart && typeof window.KSRCart.syncBadges === 'function') {
+          window.KSRCart.syncBadges(serverCount, cart);
+          return;
+        }
+        const totalQty = (typeof serverCount === 'number')
+          ? serverCount
+          : cart.reduce((sum, i) => sum + (Number(i.qty || i.quantity || 1) || 0), 0);
+        document.querySelectorAll('#cartCount, .cart-count, .cart-badge, #cartBadgeCount, #bottomNavCartBadge').forEach(b => {
+          if (b.id === 'bottomNavCartBadge') {
+            b.innerText = totalQty;
+            b.style.display = totalQty > 0 ? 'flex' : 'none';
+          } else {
+            b.innerText = totalQty;
+          }
+        });
+        if (cartCountSpan) cartCountSpan.innerText = totalQty;
+      }
+      // ----- ADD TO CART -----
+      function addToCart(productId, triggerBtn) {
+        const ev = (typeof window !== 'undefined' ? window.event : null);
+        const activeBtn = triggerBtn
+          || (ev && ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button') : null)
+          || document.querySelector(`button.desc-add-btn[data-id="${productId}"]`);
+
         let product = null;
         if (typeof products !== 'undefined' && Array.isArray(products)) {
-          product = products.find(p => p.id === productId);
+          product = products.find(p => String(p.id) === String(productId));
         } else if (typeof productsData !== 'undefined' && Array.isArray(productsData)) {
-          product = productsData.find(p => p.id === productId);
+          product = productsData.find(p => String(p.id) === String(productId));
         } else if (typeof productDatabase !== 'undefined' && Array.isArray(productDatabase)) {
-          product = productDatabase.find(p => p.id === productId);
+          product = productDatabase.find(p => String(p.id) === String(productId));
         }
+
+        const payload = {
+          id: productId,
+          qty: 1,
+          store: 'ready-to-eat',
+          variant: '',
+          price: product ? (product.price || 0) : 0,
+          name: product ? (product.name || product.nameEn || '') : '',
+          image: product ? (product.image || product.imageUrl || product.image_url || '') : '',
+          kn: product ? (product.kn || product.nameKn || product.knName || product.kn_name || '') : '',
+          button: activeBtn,
+          openDrawer: true
+        };
+
+        if (window.KSRCart && typeof window.KSRCart.add === 'function') {
+          window.KSRCart.add(payload)
+            .then(data => {
+              if (data && data.in_flight) return;
+              if (data && data.success) {
+                applyCartState(data);
+                openCart();
+              } else {
+                alert((data && data.error) || 'Failed to add product to cart');
+              }
+            })
+            .catch(err => {
+              console.error(err);
+              alert('Error adding product to cart.');
+            });
+          return;
+        }
+
+        const lockKey = `${productId}||ready-to-eat`;
+        if (_pendingAdds.has(lockKey) || (activeBtn && activeBtn.dataset && activeBtn.dataset.ksrAddBusy === '1')) {
+          return;
+        }
+        _pendingAdds.add(lockKey);
+        if (activeBtn && activeBtn.dataset) {
+          activeBtn.dataset.ksrAddBusy = '1';
+          activeBtn.disabled = true;
+        }
+
         const formData = new FormData();
         formData.append('id', productId);
         formData.append('qty', 1);
+        formData.append('store', 'ready-to-eat');
         if (product) {
-          formData.append('name', product.name || product.nameEn || '');
-          formData.append('kn', product.kn || product.nameKn || product.knName || product.kn_name || '');
-          formData.append('price', product.price || 0);
-          formData.append('custom_price', product.price || 0);
-          formData.append('image', product.image || product.imageUrl || product.image_url || '');
+          formData.append('name', payload.name);
+          formData.append('kn', payload.kn);
+          formData.append('price', payload.price);
+          formData.append('image', payload.image);
         }
-        fetch('../cart/add_cart.php', {
+        const csrf = window.KSR_CSRF_TOKEN || (document.querySelector('meta[name="ksr-csrf-token"]')?.getAttribute('content') || '');
+        if (csrf) formData.append('csrf_token', csrf);
+
+        fetch('/add_cart.php', {
             method: 'POST',
             body: formData,
+            credentials: 'same-origin',
             headers: {
-              'X-Requested-With': 'XMLHttpRequest'
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(csrf ? { 'X-CSRF-Token': csrf } : {})
             }
           })
           .then(res => res.text())
@@ -697,20 +805,8 @@ if (true) {
               return;
             }
             if (data.success) {
-              const cartArr = Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {});
-              if (typeof cart !== "undefined") {
-                cart = cartArr;
-              } else {
-                window.cart = cartArr;
-              }
-              const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge, #cartBadgeCount");
-              const totalCount = data.cartCount || cartArr.reduce((acc, i) => acc + (parseInt(i.qty) || 1), 0);
-              badges.forEach(b => {
-                b.innerText = totalCount || "";
-              });
-              if (typeof openCart === "function") {
-                openCart();
-              }
+              applyCartState(data);
+              openCart();
             } else {
               alert(data.error || 'Failed to add product to cart');
             }
@@ -718,6 +814,15 @@ if (true) {
           .catch(err => {
             console.error(err);
             alert("Error adding product to cart.");
+          })
+          .finally(() => {
+            _pendingAdds.delete(lockKey);
+            if (activeBtn && activeBtn.dataset) {
+              setTimeout(() => {
+                activeBtn.disabled = false;
+                delete activeBtn.dataset.ksrAddBusy;
+              }, 320);
+            }
           });
       }
       // ----- RENDER PRODUCTS -----
@@ -754,7 +859,7 @@ if (true) {
             `;
         }).join('');
         document.querySelectorAll('.desc-add-btn').forEach(btn => {
-          btn.addEventListener('click', () => addToCart(parseInt(btn.dataset.id)));
+          btn.addEventListener('click', () => addToCart(parseInt(btn.dataset.id, 10), btn));
         });
       }
       // ----- EVENT BINDING -----
@@ -772,17 +877,15 @@ if (true) {
       });
       // ----- INIT -----
       renderProducts();
-      updateCartBadge();
-      /* Injected Cart Drawer JavaScript Handlers */
+      /* Cart Drawer JavaScript Handlers (synced with server session & KSRCart) */
       function openCart() {
         const sidebar = document.getElementById('cartSidebar');
         const overlay = document.getElementById('overlay');
         if (sidebar) sidebar.classList.add('open');
         if (overlay) overlay.classList.add('active');
         document.body.style.overflow = 'hidden';
-        if (typeof renderCartItems === "function") {
-          renderCartItems();
-        }
+        renderCartItems();
+        loadCart();
       }
 
       function closeCart() {
@@ -794,51 +897,82 @@ if (true) {
       }
 
       function updateCartQty(productId, qty) {
+        const action = qty <= 0 ? 'remove' : 'update';
+        if (window.KSRCart && typeof window.KSRCart.update === 'function') {
+          window.KSRCart.update(action, productId, qty)
+            .then(data => {
+              if (data && data.success) {
+                applyCartState(data);
+                renderCartItems();
+              } else if (data && data.error) {
+                alert(data.error);
+              }
+            })
+            .catch(console.error);
+          return;
+        }
         const formData = new FormData();
+        formData.append('action', action);
         formData.append('id', productId);
         formData.append('qty', qty);
-        fetch('../index.php?ajax=update_cart', {
+        const csrf = window.KSR_CSRF_TOKEN || (document.querySelector('meta[name="ksr-csrf-token"]')?.getAttribute('content') || '');
+        if (csrf) formData.append('csrf_token', csrf);
+        fetch('/update_cart.php', {
             method: 'POST',
-            body: formData
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+            }
           })
           .then(res => res.json())
           .then(data => {
-            if (data.success) {
-              if (typeof cart !== "undefined") {
-                cart = data.cart;
-              }
-              const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge");
-              badges.forEach(b => {
-                b.innerText = data.cart ? data.cart.reduce((acc, i) => acc + (i.qty || 1), 0) : "";
-              });
-              if (typeof renderCartItems === "function") {
-                renderCartItems();
-              }
+            if (data && data.success) {
+              applyCartState(data);
+              renderCartItems();
+            } else if (data && data.error) {
+              alert(data.error);
             }
           })
           .catch(console.error);
       }
 
       function removeFromCart(productId) {
+        if (window.KSRCart && typeof window.KSRCart.update === 'function') {
+          window.KSRCart.update('remove', productId, 0)
+            .then(data => {
+              if (data && data.success) {
+                applyCartState(data);
+                renderCartItems();
+              } else if (data && data.error) {
+                alert(data.error);
+              }
+            })
+            .catch(console.error);
+          return;
+        }
         const formData = new FormData();
+        formData.append('action', 'remove');
         formData.append('id', productId);
-        fetch('../index.php?ajax=remove_cart', {
+        const csrf = window.KSR_CSRF_TOKEN || (document.querySelector('meta[name="ksr-csrf-token"]')?.getAttribute('content') || '');
+        if (csrf) formData.append('csrf_token', csrf);
+        fetch('/update_cart.php', {
             method: 'POST',
-            body: formData
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+            }
           })
           .then(res => res.json())
           .then(data => {
-            if (data.success) {
-              if (typeof cart !== "undefined") {
-                cart = data.cart;
-              }
-              const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge");
-              badges.forEach(b => {
-                b.innerText = data.cart ? data.cart.reduce((acc, i) => acc + (i.qty || 1), 0) : "";
-              });
-              if (typeof renderCartItems === "function") {
-                renderCartItems();
-              }
+            if (data && data.success) {
+              applyCartState(data);
+              renderCartItems();
+            } else if (data && data.error) {
+              alert(data.error);
             }
           })
           .catch(console.error);
@@ -848,8 +982,7 @@ if (true) {
         const container = document.getElementById('cartItems');
         const totalSpan = document.querySelector('.total-price');
         if (!container) return;
-        // Fallback load if cart is undefined or empty
-        const currentCart = (typeof cart !== "undefined") ? cart : [];
+        const currentCart = Array.isArray(cart) ? cart : [];
         if (!currentCart.length) {
           container.innerHTML = `<div class="empty-cart"><i class="fas fa-shopping-basket"></i><p>Your cart is empty</p></div>`;
           if (totalSpan) totalSpan.innerText = '₹0';
@@ -858,23 +991,27 @@ if (true) {
         let total = 0;
         let html = '';
         currentCart.forEach(item => {
-          const itemTotal = item.price * item.qty;
+          const price = parseFloat(item.price) || 0;
+          const qty = parseInt(item.qty, 10) || 1;
+          const itemTotal = price * qty;
           total += itemTotal;
-          const itemImgSrc = item.image ? normalizeImagePathJS(item.image) : '';
+          const itemImgSrc = resolveCartImageSrc(item.image);
+          const safeId = escapeHtmlCart(item.id);
+          const safeName = escapeHtmlCart(item.name);
           const imgHtml = itemImgSrc ?
-            `<img src="${itemImgSrc}" alt="${item.name}" onerror="this.outerHTML='<span class=\'emoji-fallback\'>🥣</span>'" style="width:100%; height:100%; object-fit:cover; border-radius:50%;" />` :
+            `<img src="${escapeHtmlCart(itemImgSrc)}" alt="${safeName}" onerror="this.outerHTML='<span class=\'emoji-fallback\'>🥣</span>'" style="width:100%; height:100%; object-fit:cover; border-radius:50%;" />` :
             `<span class="emoji-fallback">🥣</span>`;
           html += `
-        <div class="cart-item" data-id="${item.id}">
+        <div class="cart-item" data-id="${safeId}">
           <div class="cart-item-image">${imgHtml}</div>
           <div class="cart-item-details">
-            <div class="cart-item-name">${item.name}</div>
-            <div class="cart-item-price">₹${item.price} × ${item.qty} = ₹${itemTotal.toFixed(2)}</div>
+            <div class="cart-item-name">${safeName}</div>
+            <div class="cart-item-price">₹${price.toFixed(2)} × ${qty} = ₹${itemTotal.toFixed(2)}</div>
             <div class="cart-item-actions">
-              <button onclick="window.changeQty('${item.id}', ${item.qty - 1})">-</button>
-              <span>${item.qty}</span>
-              <button onclick="window.changeQty('${item.id}', ${item.qty + 1})">+</button>
-              <button onclick="window.removeItem('${item.id}')"><i class="fas fa-trash-alt"></i></button>
+              <button type="button" onclick="window.changeQty('${safeId}', ${qty - 1})">-</button>
+              <span>${qty}</span>
+              <button type="button" onclick="window.changeQty('${safeId}', ${qty + 1})">+</button>
+              <button type="button" onclick="window.removeItem('${safeId}')"><i class="fas fa-trash-alt"></i></button>
             </div>
           </div>
         </div>
@@ -894,7 +1031,7 @@ if (true) {
         if (continueBtn) continueBtn.addEventListener('click', closeCart);
         if (checkoutBtn) {
           checkoutBtn.addEventListener('click', function() {
-            const currentCart = (typeof cart !== "undefined") ? cart : [];
+            const currentCart = Array.isArray(cart) ? cart : [];
             if (currentCart.length) {
               window.location.href = '../checkout/checkout.php';
             } else {
@@ -902,38 +1039,29 @@ if (true) {
             }
           });
         }
-        // Intercept clicks on cart icons/links in the header to open sidebar drawer
-        const headerCartBtns = document.querySelectorAll('.cart-link, #cartLink, #cartInfoIcon');
-        headerCartBtns.forEach(btn => {
-          // Clone node to drop all pre-existing, duplicate handlers
-          const clone = btn.cloneNode(true);
-          btn.parentNode.replaceChild(clone, btn);
-          clone.addEventListener('click', function(e) {
+        document.querySelectorAll('.cart-link, #cartLink, #cartInfoIcon').forEach(btn => {
+          if (btn.dataset.ksrDrawerBound) return;
+          btn.dataset.ksrDrawerBound = '1';
+          btn.addEventListener('click', function(e) {
             e.preventDefault();
             e.stopPropagation();
             openCart();
           });
         });
-        // Hide legacy cart overlay modal if it exists to prevent display conflicts
         const legacyOverlay = document.getElementById('cartOverlay');
         if (legacyOverlay) {
           legacyOverlay.style.display = 'none';
           legacyOverlay.style.pointerEvents = 'none';
         }
+        document.addEventListener('ksr:cart-updated', function(e) {
+          if (e && e.detail) applyCartState(e.detail);
+        });
+        window.addToCart = addToCart;
+        window.openCart = openCart;
+        window.closeCart = closeCart;
         window.changeQty = updateCartQty;
         window.removeItem = removeFromCart;
-        // Sync cart list on initialize
-        fetch('../index.php?ajax=cart')
-          .then(res => res.json())
-          .then(data => {
-            if (data && typeof cart !== "undefined") {
-              cart = data;
-              const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge");
-              badges.forEach(b => {
-                b.innerText = cart ? cart.reduce((acc, i) => acc + (i.qty || 1), 0) : "";
-              });
-            }
-          }).catch(console.error);
+        loadCart();
       }
       // Initialize
       if (document.readyState === 'loading') {

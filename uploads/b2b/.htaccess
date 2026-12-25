@@ -1,0 +1,46 @@
+# Disable directory browsing
+Options -Indexes
+
+# Disable PHP execution if mod_php is active
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php8.c>
+    php_flag engine off
+</IfModule>
+
+# Remove script handlers
+<IfModule mod_mime.c>
+    RemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pl .py .cgi .sh
+    RemoveType .php .phtml .phar
+</IfModule>
+
+# Block hidden files (.htaccess, .env, etc.)
+<FilesMatch "^\.">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Strictly block PHP, scripts, HTML, SVG, and config files (including double extensions)
+<FilesMatch "(?i)\.(?:php[0-9s]?|pht|phtml|phar|pl|py|rb|cgi|asp|aspx|jsp|sh|bash|exe|dll|bat|cmd|sql|log|ini|env|bak|inc|svg|svgz|html?|xhtml|js|mjs|xml)(?:\.|$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Prevent MIME-sniffing when serving uploaded images
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+</IfModule>

@@ -1,7 +1,7 @@
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const target = new URL(url.pathname + url.search, "https://ksrguruji.vercel.app");
+    const target = new URL(url.pathname + url.search, env.PROXY_TARGET || "https://ksrguruji.vercel.app");
     
     const reqHeaders = new Headers(request.headers);
     reqHeaders.set("X-Forwarded-Host", url.hostname);

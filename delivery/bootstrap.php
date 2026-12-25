@@ -13,11 +13,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../includes/invoice_helper.php';
-
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
 
 // ------------------------------------------------------------
 // 1. THE ROSTER — the ONLY delivery agents in the whole system.
@@ -117,12 +114,33 @@ delivery_sync_session();
 
 function delivery_is_logged_in(): bool
 {
-    return !empty($_SESSION['delivery_boy_id']);
+    if (empty($_SESSION['delivery_boy_id']) && empty($_SESSION['delivery_id'])) {
+        return false;
+    }
+    $role = strtolower((string) ($_SESSION['user_role'] ?? $_SESSION['role'] ?? 'delivery'));
+    return in_array($role, ['delivery', 'delivery_boy', 'delivery_partner', 'admin', 'super_admin'], true);
+}
+
+function delivery_csrf_token(): string
+{
+    if (empty($_SESSION['ksr_csrf_token'])) {
+        $_SESSION['ksr_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return (string) $_SESSION['ksr_csrf_token'];
+}
+
+function delivery_verify_csrf(string $token): bool
+{
+    $expected = (string) ($_SESSION['ksr_csrf_token'] ?? '');
+    if ($expected === '' || $token === '') {
+        return false;
+    }
+    return hash_equals($expected, $token);
 }
 
 function delivery_id(): int
 {
-    return (int) ($_SESSION['delivery_boy_id'] ?? 0);
+    return (int) ($_SESSION['delivery_boy_id'] ?? $_SESSION['delivery_id'] ?? 0);
 }
 
 function delivery_name(): string
@@ -499,6 +517,7 @@ function delivery_page_start(string $title, string $active = 'dashboard'): void
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <meta name="theme-color" content="#0f7b3a">
+        <meta name="csrf-token" content="<?= e(delivery_csrf_token()) ?>">
         <title><?= e($title) ?> · Delivery · KSR GURU JI</title>
         <link rel="icon" href="../company_logo.jpg">
         <link rel="preconnect" href="https://fonts.googleapis.com">

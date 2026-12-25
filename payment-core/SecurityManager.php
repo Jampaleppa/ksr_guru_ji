@@ -32,6 +32,59 @@ class SecurityManager
             && in_array($role, self::ADMIN_ROLES, true);
     }
 
+    /** Whether the active PHP session holds explicit super_admin authority. */
+    public static function isSuperAdminSession(): bool
+    {
+        if (!self::isAdminSession()) {
+            return false;
+        }
+        $role = (string)($_SESSION['role'] ?? $_SESSION['user_role'] ?? '');
+        return $role === 'super_admin' || !empty($_SESSION['admin_is_super']);
+    }
+
+    /** Server-side HMAC secret used to sign short-lived payment status tokens. */
+    private static function resolveStatusTokenSecret(): string
+    {
+        foreach (['KSR_STATUS_TOKEN_SECRET', 'KSR_INTERNAL_API_KEY', 'RAZORPAY_KEY_SECRET'] as $envKey) {
+            $val = getenv($envKey);
+            if ($val !== false && trim($val) !== '') {
+                return trim($val);
+            }
+        }
+        return hash_hmac('sha256', (string)(realpath(dirname(__DIR__)) ?: __DIR__), 'ksr-pay-status-token-signing-v1');
+    }
+
+    /** Generate a short-lived HMAC token authorizing read access to a specific payment status. */
+    public static function generateStatusToken(string $paymentId, int $orderId, int $ttlSeconds = 3600): string
+    {
+        if ($paymentId === '' || $orderId < 1 || $ttlSeconds < 1) {
+            return '';
+        }
+        $exp    = time() + $ttlSeconds;
+        $secret = self::resolveStatusTokenSecret();
+        $sig    = hash_hmac('sha256', "{$paymentId}|{$orderId}|{$exp}", $secret);
+        return "{$exp}.{$sig}";
+    }
+
+    /** Verify an expiring payment status token bound to both payment_id and order_id. */
+    public static function validateStatusToken(string $token, string $paymentId, int $orderId): bool
+    {
+        $token = trim($token);
+        if ($token === '' || $paymentId === '' || $orderId < 1) {
+            return false;
+        }
+        if (!preg_match('/^(\d+)\.([0-9a-f]{64})$/i', $token, $m)) {
+            return false;
+        }
+        $exp = (int)$m[1];
+        if ($exp < time()) {
+            return false;
+        }
+        $secret   = self::resolveStatusTokenSecret();
+        $expected = hash_hmac('sha256', "{$paymentId}|{$orderId}|{$exp}", $secret);
+        return hash_equals($expected, strtolower($m[2]));
+    }
+
     /** Return active user id (0 for guest). */
     public static function getActiveUserId(): int
     {
@@ -121,7 +174,10 @@ class SecurityManager
         if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
             @session_start();
         }
-        $expected = $_SESSION['ksr_csrf_token'] ?? '';
+        $expected = (string)($_SESSION['ksr_csrf_token'] ?? '');
+        if ($expected === '' || $token === '') {
+            return false;
+        }
         return hash_equals($expected, $token);
     }
 

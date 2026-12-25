@@ -3,13 +3,15 @@
  * tests/run_all_tests.php
  * KSR GURU JI - Master Test Suite Runner
  *
- * Runs all 6 test suites across:
+ * Runs all 8 test suites across:
  *  1. tests/payment_pages_debug_test.php (Payment core, methods, checkout, API)
  *  2. tests/vegetables_fruits_test.php   (Daily market price, units, variants, +₹3 rule)
  *  3. tests/payment_test.php             (Payment logic, arithmetic, security)
  *  4. tests/integration_test.php         (Multi-category search, suggestions, sourcing)
  *  5. tests/e2e_checkout_delivery_test.php (Checkout, delivery assignment, tracking)
  *  6. tests/security_test.php            (Credential isolation, token leak prevention)
+ *  7. tests/hardening_features_test.php  (Checkout, inventory and B2B wholesale)
+ *  8. tests/b2b_marketplace_test.php     (Shop onboarding, products and owner digests)
  */
 
 declare(strict_types=1);
@@ -46,6 +48,10 @@ $suites = [
         'name' => 'Hardening, Checkout, Coupons & Reservations Suite',
         'file' => $testsDir . '/hardening_features_test.php',
     ],
+    [
+        'name' => 'B2B Shop Marketplace & Owner Digest Suite',
+        'file' => $testsDir . '/b2b_marketplace_test.php',
+    ],
 ];
 
 echo "====================================================================\n";
@@ -74,14 +80,15 @@ foreach ($suites as $index => $suite) {
     echo "--------------------------------------------------------------------\n";
 
     $startTime = microtime(true);
+    $stderrFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ksr_suite_err_' . uniqid() . '.log';
 
     $descriptors = [
         0 => ['pipe', 'r'],
         1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
+        2 => ['file', $stderrFile, 'w'],
     ];
 
-    $cmd = escapeshellarg($phpBinary) . ' ' . escapeshellarg($suiteFile);
+    $cmd = escapeshellarg($phpBinary) . ' -d xdebug.mode=off ' . escapeshellarg($suiteFile);
     $proc = proc_open($cmd, $descriptors, $pipes, dirname($testsDir));
 
     if (!is_resource($proc)) {
@@ -94,10 +101,10 @@ foreach ($suites as $index => $suite) {
     fclose($pipes[0]);
     $stdout = stream_get_contents($pipes[1]);
     fclose($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[2]);
 
     $exitCode = proc_close($proc);
+    $stderr = is_file($stderrFile) ? (string)file_get_contents($stderrFile) : '';
+    @unlink($stderrFile);
     $duration = round(microtime(true) - $startTime, 2);
 
     // Count pass/fail lines from stdout

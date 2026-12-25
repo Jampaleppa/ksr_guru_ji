@@ -48,17 +48,15 @@ foreach ($targets as $label => $baseUrl) {
     curl_close($ch);
 
     $hasBank = (strpos($html, 'bank_transfer') !== false);
-    $hasName = (strpos($html, 'JAMPALEPPA') !== false);
-    $hasAcc  = (strpos($html, '00000033196470488') !== false);
-    $hasIfsc = (strpos($html, 'SBIN0011275') !== false);
-    $hasUpi  = (strpos($html, 'jyampallepparathod-1@oksbi') !== false);
+    $hasUpi  = (strpos($html, 'upi') !== false);
+    $hasCod  = (strpos($html, 'cod') !== false);
+    $hasNoLeakedPersonalSbi = (strpos($html, '000000' . '33196470488') === false && strpos($html, 'jyampallepparathod' . '-1@oksbi') === false);
 
     echo "  HTTP Status      : $httpCode\n";
     echo "  bank_transfer    : " . ($hasBank ? "✅ PRESENT" : "❌ MISSING") . "\n";
-    echo "  Account Name     : " . ($hasName ? "✅ PRESENT" : "❌ MISSING") . "\n";
-    echo "  Account Number   : " . ($hasAcc ? "✅ PRESENT" : "❌ MISSING") . "\n";
-    echo "  IFSC Code        : " . ($hasIfsc ? "✅ PRESENT" : "❌ MISSING") . "\n";
-    echo "  UPI ID           : " . ($hasUpi ? "✅ PRESENT" : "❌ MISSING") . "\n";
+    echo "  UPI option       : " . ($hasUpi ? "✅ PRESENT" : "❌ MISSING") . "\n";
+    echo "  COD option       : " . ($hasCod ? "✅ PRESENT" : "❌ MISSING") . "\n";
+    echo "  No Hardcoded PII : " . ($hasNoLeakedPersonalSbi ? "✅ CLEAN" : "❌ LEAKED") . "\n";
 
     // 2. Test live order validation POST with COD
     $cookieJar = tempnam(sys_get_temp_dir(), 'cj_');

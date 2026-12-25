@@ -3,12 +3,11 @@
 // cold-drinks.php - Dynamic Cold Drinks page (Standardized Design)
 // ============================================================
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../functions.php';
 
 // Start session for cart
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+ksrEnsureSessionStarted();
 // Initialize cart if not exists
 if (!isset($_SESSION['cart'])) {
     $_SESSION['cart'] = [];
@@ -24,7 +23,14 @@ if (isset($_GET['ajax'])) {
             echo json_encode(getColdDrinksProducts($search));
             exit;
         case 'cart':
-            echo json_encode($_SESSION['cart']);
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $cartPdo = null;
+            try {
+                $cartPdo = getDBConnection();
+            } catch (Throwable $e) {
+                $cartPdo = null;
+            }
+            echo json_encode(ksrCartGetState($cartPdo)['cart'], JSON_UNESCAPED_UNICODE);
             exit;
         // The standard cart handler inside index.php handles add/update/remove
         default:
@@ -331,7 +337,8 @@ $cartCount = array_sum(array_column($_SESSION['cart'] ?? [], 'qty'));
     echo json_encode($jsProducts);
   ?>;
 
-  let cart = JSON.parse(localStorage.getItem('glowCartNew')) || [];
+  let cart = [];
+  const _pendingAdds = new Set();
   let activeCategory = 'all';
   let searchTerm = '';
   let activeSort = 'default';
@@ -364,7 +371,11 @@ $cartCount = array_sum(array_column($_SESSION['cart'] ?? [], 'qty'));
     fetch('../cart/add_cart.php', {
         method: 'POST',
         body: formData,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        credentials: 'same-origin',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+        }
     })
     .then(res => res.text())
     .then(text => {
@@ -382,24 +393,26 @@ $cartCount = array_sum(array_column($_SESSION['cart'] ?? [], 'qty'));
             return;
         }
         if (data.success) {
-            const cartArr = Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {});
-            if (typeof window.cart !== "undefined") {
-                window.cart = cartArr;
-            }
-            cart = cartArr;
-            const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge, #cartBadgeCount");
-            const totalCount = data.cartCount || cartArr.reduce((acc, i) => acc + (parseInt(i.qty) || 1), 0);
-            badges.forEach(b => {
-                b.innerText = totalCount || "";
-            });
-            if (typeof openCart === "function") {
-                openCart();
-            }
+            applyCartState(data);
+            flashAddedButton(activeBtn);
+            openCart();
         } else {
             alert(data.error || 'Failed to add product to cart');
         }
     })
-    .catch(console.error);
+    .catch(err => {
+        console.error(err);
+        alert('Error adding product to cart.');
+    })
+    .finally(() => {
+        _pendingAdds.delete(lockKey);
+        if (activeBtn && activeBtn.dataset) {
+            setTimeout(() => {
+                activeBtn.disabled = false;
+                delete activeBtn.dataset.ksrAddBusy;
+            }, 320);
+        }
+    });
   }
 
   function renderProducts() {

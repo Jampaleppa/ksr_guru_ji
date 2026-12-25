@@ -49,8 +49,8 @@ runTest("search.php exists and compiles", function() use ($baseDir) {
     return file_exists($baseDir . '/search.php');
 });
 
-runTest("suggestion-box.php exists and compiles", function() use ($baseDir) {
-    return file_exists($baseDir . '/suggestion-box.php');
+runTest("suggestion-box-unified.php exists and compiles", function() use ($baseDir) {
+    return file_exists($baseDir . '/suggestion-box-unified.php');
 });
 
 runTest("assets/js/category-search.js exists and has global search observer", function() use ($baseDir) {

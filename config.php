@@ -50,6 +50,14 @@ if (!defined('MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT')) {
 }
 
 // Disable automatic exception throwing so we can catch & display connection errors gracefully
+
+// WhatsApp API credentials (set via environment variables)
+if (!defined('WHATSAPP_ACCESS_TOKEN')) {
+    define('WHATSAPP_ACCESS_TOKEN', getenv('WHATSAPP_ACCESS_TOKEN') ?: '');
+}
+if (!defined('WHATSAPP_PHONE_NUMBER_ID')) {
+    define('WHATSAPP_PHONE_NUMBER_ID', getenv('WHATSAPP_PHONE_NUMBER_ID') ?: '');
+}
 mysqli_report(MYSQLI_REPORT_OFF);
 
 // Create connection — supports both local MySQL and cloud (TiDB / Aiven) with SSL
@@ -111,5 +119,3 @@ if (!$connected || $conn->connect_errno) {
 
 // getDBConnection() is provided cleanly by includes/db.php (loaded above)
 // with production fail-closed behavior and cached PDO connection.
-
-?>

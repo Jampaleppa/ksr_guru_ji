@@ -33,6 +33,14 @@ if ($refundId < 1 || !in_array($action, ['approve', 'complete', 'reject'], true)
     echo json_encode(['success' => false, 'error' => 'refund_id and valid action (approve|complete|reject) required.']); exit;
 }
 
+if ($action === 'complete' && $providerRefundId === '' && $bankRef === '') {
+    http_response_code(422);
+    echo json_encode([
+        'success' => false,
+        'error'   => 'Transfer reference (provider_refund_id or bank_ref) is required before marking a refund completed.',
+    ]); exit;
+}
+
 try {
     $refund = new RefundManager($pdo, new AuditLogger($pdo));
 
@@ -44,9 +52,14 @@ try {
         $ok = $refund->completeRefund($refundId, $adminId, $providerRefundId ?: null, $bankRef ?: null);
     }
 
+    if (!$ok) {
+        http_response_code(422);
+    }
+
     echo json_encode([
         'success' => $ok,
-        'message' => $ok ? "Refund {$action}d successfully." : "Could not {$action} refund. Check status.",
+        'message' => $ok ? "Refund {$action}d successfully." : ($refund->getLastError() ?: "Could not {$action} refund. Check status."),
+        'error'   => $ok ? null : ($refund->getLastError() ?: "Could not {$action} refund. Check status."),
     ]);
 } catch (\Throwable $e) {
     error_log('api/payment/refund error: ' . $e->getMessage());

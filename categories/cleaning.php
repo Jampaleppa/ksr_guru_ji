@@ -3,11 +3,10 @@
 // cleaning.php - Dynamic Cleaning Supplies Page (images fixed)
 // ============================================================
 require_once __DIR__ . '/../config.php';
+require_once __DIR__ . '/../session.php';
 require_once __DIR__ . '/../functions.php';
 // Start session
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+ksrEnsureSessionStarted();
 // Initialize cart if not exists
 if (!isset($_SESSION['cart'])) {
     $_SESSION['cart'] = [];
@@ -382,7 +381,7 @@ function getFallbackCleaningProducts(string $search = ''): array {
 // AJAX HANDLING (unchanged)
 // ============================================================
 if (isset($_GET['ajax'])) {
-    header('Content-Type: application/json');
+    header('Content-Type: application/json; charset=utf-8');
     $action = $_GET['ajax'] ?? '';
     switch ($action) {
         case 'products':
@@ -403,88 +402,187 @@ if (isset($_GET['ajax'])) {
             echo json_encode($result);
             exit;
         case 'cart':
-            echo json_encode($_SESSION['cart']);
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $cartPdo = null;
+            try {
+                $cartPdo = getDBConnection();
+            } catch (Throwable $e) {
+                $cartPdo = null;
+            }
+            echo json_encode(ksrCartGetState($cartPdo)['cart'], JSON_UNESCAPED_UNICODE);
             exit;
         case 'add_cart':
-            $id = (int)($_POST['id'] ?? 0);
-            if ($id) {
-                $product = null;
-                try {
-                    $pdo = getDBConnection();
-                    $stmt = $pdo->prepare("SELECT id, name, kn_name, price FROM products WHERE id = ?");
-                    $stmt->execute([$id]);
-                    $product = $stmt->fetch(PDO::FETCH_ASSOC);
-                } catch (PDOException $e) {
-                    $product = null;
-                }
-                if (!$product) {
-                    $fallback = getFallbackProducts();
-                    foreach ($fallback as $fp) {
-                        if ($fp['id'] == $id) {
-                            $product = [
-                                'id' => $fp['id'],
-                                'name' => $fp['name'],
-                                'kn_name' => $fp['kn_name'] ?? $fp['name'],
-                                'price' => $fp['price']
-                            ];
-                            break;
-                        }
-                    }
-                }
-                if ($product) {
-                    $found = false;
-                    foreach ($_SESSION['cart'] as &$item) {
-                        if ($item['id'] == $id) {
-                            $item['qty'] += 1;
-                            $found = true;
-                            break;
-                        }
-                    }
-                    if (!$found) {
-                        $_SESSION['cart'][] = [
-                            'id' => $product['id'],
-                            'name' => $product['name'],
-                            'kn' => $product['kn_name'] ?? $product['name'],
-                            'price' => (float)$product['price'],
-                            'qty' => 1,
-                            'icon' => 'fa-broom'
-                        ];
-                    }
-                    echo json_encode(['success' => true, 'cart' => $_SESSION['cart']]);
-                    exit;
-                }
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+                header('Allow: POST');
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE);
+                exit;
             }
-            echo json_encode(['success' => false]);
-            exit;
-        case 'update_cart':
-            $id = (int)($_POST['id'] ?? 0);
-            $qty = (int)($_POST['qty'] ?? 0);
-            if ($id && $qty > 0) {
-                foreach ($_SESSION['cart'] as &$item) {
-                    if ($item['id'] == $id) {
-                        $item['qty'] = $qty;
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $submittedCsrf = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+            if ($submittedCsrf !== null && $submittedCsrf !== '' && !ksrVerifyCsrfToken((string)$submittedCsrf)) {
+                http_response_code(419);
+                echo json_encode(['success' => false, 'error' => 'Security token expired. Please refresh the page and try again.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $pdo = null;
+            try {
+                $pdo = getDBConnection();
+            } catch (Throwable $e) {
+                $pdo = null;
+            }
+            if (!$pdo) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Service temporarily unavailable.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $rawId = trim((string)($_POST['id'] ?? ''));
+            $id = (int)$rawId;
+            $qty = max(1, min(999, (int)($_POST['qty'] ?? ($_POST['quantity'] ?? 1))));
+            $clientName = trim((string)($_POST['name'] ?? ''));
+            $variant = trim((string)($_POST['variant'] ?? ''));
+            $resolvedInput = [
+                'id'              => $rawId,
+                'qty'             => $qty,
+                'variant'         => $variant !== '' ? $variant : null,
+                'name'            => $clientName,
+                'kn'              => trim((string)($_POST['kn'] ?? '')),
+                'image'           => trim((string)($_POST['image'] ?? '')),
+                'price'           => 0,
+                'store'           => 'cleaning',
+                'idempotency_key' => trim((string)($_POST['idempotency_key'] ?? ($_SERVER['HTTP_X_IDEMPOTENCY_KEY'] ?? ''))),
+            ];
+            if ($id > 0) {
+                $dbProd = function_exists('getProductById') ? getProductById($id) : null;
+                $fallbackHit = null;
+                foreach (getFallbackCleaningProducts() as $fp) {
+                    if ((int)$fp['id'] === $id && ($clientName === '' || strcasecmp(trim((string)$fp['name']), $clientName) === 0)) {
+                        $fallbackHit = $fp;
                         break;
                     }
                 }
-            } elseif ($id && $qty == 0) {
-                $_SESSION['cart'] = array_filter($_SESSION['cart'], fn($i) => $i['id'] != $id);
+                if ($dbProd && ($clientName === '' ? !$fallbackHit || strcasecmp(trim((string)$dbProd['name']), (string)$fallbackHit['name']) === 0 : strcasecmp(trim((string)$dbProd['name']), $clientName) === 0)) {
+                    $resolvedInput['name'] = (string)$dbProd['name'];
+                    $resolvedInput['kn'] = (string)($dbProd['kn_name'] ?? $dbProd['name']);
+                    $resolvedInput['price'] = (float)($dbProd['price'] ?? 0);
+                    $resolvedInput['store'] = '';
+                } elseif ($fallbackHit) {
+                    $resolvedInput['name'] = (string)$fallbackHit['name'];
+                    $resolvedInput['kn'] = (string)($fallbackHit['kn_name'] ?? $fallbackHit['name']);
+                    $resolvedInput['price'] = (float)($fallbackHit['price'] ?? 0);
+                    $resolvedInput['image'] = (string)($fallbackHit['image_url'] ?? $resolvedInput['image']);
+                    $resolvedInput['store'] = 'cleaning';
+                }
             }
-            $_SESSION['cart'] = array_values($_SESSION['cart']);
-            echo json_encode(['success' => true, 'cart' => $_SESSION['cart']]);
+            $resp = ksrCartAddItem($pdo, $resolvedInput);
+            $status = (int)($resp['http_status'] ?? 200);
+            unset($resp['http_status']);
+            if ($status >= 400) {
+                http_response_code($status);
+            }
+            echo json_encode($resp, JSON_UNESCAPED_UNICODE);
             exit;
-        case 'remove_cart':
-            $id = (int)($_POST['id'] ?? 0);
-            if ($id) {
-                $_SESSION['cart'] = array_filter($_SESSION['cart'], fn($i) => $i['id'] != $id);
-                $_SESSION['cart'] = array_values($_SESSION['cart']);
-                echo json_encode(['success' => true, 'cart' => $_SESSION['cart']]);
+        case 'update_cart':
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+                header('Allow: POST');
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE);
                 exit;
             }
-            echo json_encode(['success' => false]);
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $submittedCsrf = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+            if ($submittedCsrf !== null && $submittedCsrf !== '' && !ksrVerifyCsrfToken((string)$submittedCsrf)) {
+                http_response_code(419);
+                echo json_encode(['success' => false, 'error' => 'Security token expired. Please refresh the page and try again.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $pdo = null;
+            try {
+                $pdo = getDBConnection();
+            } catch (Throwable $e) {
+                $pdo = null;
+            }
+            if (!$pdo) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Service temporarily unavailable.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $id = trim((string)($_POST['id'] ?? ''));
+            $qty = (int)($_POST['qty'] ?? 0);
+            $resp = ksrCartUpdateItem($pdo, $qty <= 0 ? 'remove' : 'update', $id, $qty);
+            $status = (int)($resp['http_status'] ?? 200);
+            unset($resp['http_status']);
+            if ($status >= 400) {
+                http_response_code($status);
+            }
+            echo json_encode($resp, JSON_UNESCAPED_UNICODE);
+            exit;
+        case 'remove_cart':
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+                header('Allow: POST');
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $submittedCsrf = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+            if ($submittedCsrf !== null && $submittedCsrf !== '' && !ksrVerifyCsrfToken((string)$submittedCsrf)) {
+                http_response_code(419);
+                echo json_encode(['success' => false, 'error' => 'Security token expired. Please refresh the page and try again.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $pdo = null;
+            try {
+                $pdo = getDBConnection();
+            } catch (Throwable $e) {
+                $pdo = null;
+            }
+            if (!$pdo) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Service temporarily unavailable.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $id = trim((string)($_POST['id'] ?? ''));
+            $resp = ksrCartUpdateItem($pdo, 'remove', $id, 0);
+            $status = (int)($resp['http_status'] ?? 200);
+            unset($resp['http_status']);
+            if ($status >= 400) {
+                http_response_code($status);
+            }
+            echo json_encode($resp, JSON_UNESCAPED_UNICODE);
             exit;
         case 'clear_cart':
-            $_SESSION['cart'] = [];
-            echo json_encode(['success' => true]);
+            if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+                header('Allow: POST');
+                http_response_code(405);
+                echo json_encode(['success' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            require_once __DIR__ . '/../includes/cart_service.php';
+            $submittedCsrf = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null);
+            if ($submittedCsrf !== null && $submittedCsrf !== '' && !ksrVerifyCsrfToken((string)$submittedCsrf)) {
+                http_response_code(419);
+                echo json_encode(['success' => false, 'error' => 'Security token expired. Please refresh the page and try again.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $pdo = null;
+            try {
+                $pdo = getDBConnection();
+            } catch (Throwable $e) {
+                $pdo = null;
+            }
+            if (!$pdo) {
+                http_response_code(503);
+                echo json_encode(['success' => false, 'error' => 'Service temporarily unavailable.', 'csrf_token' => ksrCsrfToken()], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $resp = ksrCartUpdateItem($pdo, 'clear', '', 0);
+            $status = (int)($resp['http_status'] ?? 200);
+            unset($resp['http_status']);
+            if ($status >= 400) {
+                http_response_code($status);
+            }
+            echo json_encode($resp, JSON_UNESCAPED_UNICODE);
             exit;
         default:
             echo json_encode(['error' => 'Invalid action']);
@@ -645,19 +743,6 @@ $topPicks = array_slice($products, 0, 6);
     </div>
     <div class="product-grid" id="productGrid">
 </div>
-    <div class="cart-sidebar" id="cartSidebar">
-      <div class="cart-header">
-        <h3><i class="fas fa-shopping-cart"></i> Your Cart</h3>
-        <button class="close-cart" id="closeCart"><i class="fas fa-times"></i></button>
-      </div>
-      <div class="cart-items" id="cartItems"></div>
-      <div class="cart-footer">
-        <div class="cart-total"><span>Total</span><span class="total-price">₹0</span></div>
-        <button class="checkout-btn" id="checkoutBtn">Proceed to Checkout</button>
-        <button class="continue-shopping" id="continueShopping">Continue Shopping</button>
-      </div>
-    </div>
-    <div class="overlay" id="overlay"></div>
     </div>
 <script>
 (function() {
@@ -680,6 +765,7 @@ $topPicks = array_slice($products, 0, 6);
     ?>;
     // ====== STATE ======
     let cart = <?php echo json_encode($_SESSION['cart']); ?>;
+    const _pendingAdds = new Set();
     let activeCategory = 'all';
     let searchTerm = '';
     // ====== DOM REFS ======
@@ -688,13 +774,6 @@ $topPicks = array_slice($products, 0, 6);
     const cartCountSpan = document.getElementById('cartCount');
     const searchInput = document.getElementById('searchInput');
     const filterPills = document.querySelectorAll('.pill');
-    const cartSidebar = document.getElementById('cartSidebar');
-    const overlay = document.getElementById('overlay');
-    const closeCartBtn = document.getElementById('closeCart');
-    const continueShoppingBtn = document.getElementById('continueShopping');
-    const checkoutBtn = document.getElementById('checkoutBtn');
-    const cartItemsContainer = document.getElementById('cartItems');
-    const totalPriceSpan = document.querySelector('.total-price');
     const cartLink = document.getElementById('cartLink');
     // ====== HELPER FUNCTIONS ======
     function getImageSrc(product) {
@@ -704,142 +783,230 @@ $topPicks = array_slice($products, 0, 6);
         return null; // fallback to emoji
     }
     // ====== CART FUNCTIONS ======
-    function updateCartUI() {
-        const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
-        cartCountSpan.innerText = totalQty;
+    function applyCartState(data) {
+        if (!data) return;
+        if (data.csrf_token) window.KSR_CSRF_TOKEN = data.csrf_token;
+        const cartArr = Array.isArray(data)
+            ? data
+            : (Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {}));
+        cart = cartArr;
+        updateCartUI(typeof data.cartCount === 'number' ? data.cartCount : undefined);
     }
-    function addToCart(productId) {
-    let product = null;
-    if (typeof products !== 'undefined' && Array.isArray(products)) {
-        product = products.find(p => p.id === productId);
-    } else if (typeof productsData !== 'undefined' && Array.isArray(productsData)) {
-        product = productsData.find(p => p.id === productId);
-    } else if (typeof productDatabase !== 'undefined' && Array.isArray(productDatabase)) {
-        product = productDatabase.find(p => p.id === productId);
-    }
-    const formData = new FormData();
-    formData.append('id', productId);
-    formData.append('qty', 1);
-    if (product) {
-        formData.append('name', product.name || product.nameEn || '');
-        formData.append('kn', product.kn || product.nameKn || product.knName || product.kn_name || '');
-        formData.append('price', product.price || 0);
-        formData.append('custom_price', product.price || 0);
-        formData.append('image', product.image || product.imageUrl || product.image_url || '');
-    }
-    fetch('../cart/add_cart.php', {
-        method: 'POST',
-        body: formData,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
-    .then(res => res.text())
-    .then(text => {
-        let data;
-        try {
-            const jsonStart = text.indexOf('{');
-            if (jsonStart !== -1) {
-                data = JSON.parse(text.substring(jsonStart));
-            }
-        } catch(e) {
-            console.warn("Cart response parse warning:", text);
-        }
-        if (!data) {
-            console.error("Invalid cart response:", text);
+    function loadCart() {
+        if (window.KSRCart && typeof window.KSRCart.hydrateFromServer === 'function') {
+            window.KSRCart.hydrateFromServer(true).then(applyCartState).catch(console.error);
             return;
         }
-        if (data.success) {
-            const cartArr = Array.isArray(data.cart) ? data.cart : Object.values(data.cart || {});
-            if (typeof cart !== "undefined") {
-                cart = cartArr;
-            } else {
-                window.cart = cartArr;
-            }
-            const badges = document.querySelectorAll("#cartCount, .cart-count, .cart-badge, #cartBadgeCount");
-            const totalCount = data.cartCount || cartArr.reduce((acc, i) => acc + (parseInt(i.qty) || 1), 0);
-            badges.forEach(b => {
-                b.innerText = totalCount || "";
-            });
-            if (typeof openCart === "function") {
-                openCart();
-            }
-        } else {
-            alert(data.error || 'Failed to add product to cart');
+        fetch('/update_cart.php?action=get', { credentials: 'same-origin', cache: 'no-store' })
+            .then(res => res.json())
+            .then(applyCartState)
+            .catch(console.error);
+    }
+    function updateCartUI(serverCount) {
+        if (window.KSRCart && typeof window.KSRCart.syncBadges === 'function') {
+            window.KSRCart.syncBadges(serverCount, cart);
+            return;
         }
-    })
-    .catch(err => {
-        console.error(err);
-        alert("Error adding product to cart.");
-    });
-}
-    function updateCartQty(productId, qty) {
+        const totalQty = (typeof serverCount === 'number')
+            ? serverCount
+            : cart.reduce((sum, i) => sum + (Number(i.qty || i.quantity || 1) || 0), 0);
+        document.querySelectorAll('#cartCount, .cart-count, .cart-badge, #cartBadgeCount, #bottomNavCartBadge').forEach(b => {
+            if (b.id === 'bottomNavCartBadge') {
+                b.innerText = totalQty;
+                b.style.display = totalQty > 0 ? 'flex' : 'none';
+            } else {
+                b.innerText = totalQty;
+            }
+        });
+        if (cartCountSpan) cartCountSpan.innerText = totalQty;
+    }
+    function addToCart(productId, triggerBtn) {
+        const ev = (typeof window !== 'undefined' ? window.event : null);
+        const activeBtn = triggerBtn
+            || (ev && ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button') : null)
+            || document.querySelector(`button.add-btn[data-id="${productId}"]`);
+
+        let product = null;
+        if (typeof products !== 'undefined' && Array.isArray(products)) {
+            product = products.find(p => String(p.id) === String(productId));
+        } else if (typeof productsData !== 'undefined' && Array.isArray(productsData)) {
+            product = productsData.find(p => String(p.id) === String(productId));
+        } else if (typeof productDatabase !== 'undefined' && Array.isArray(productDatabase)) {
+            product = productDatabase.find(p => String(p.id) === String(productId));
+        }
+
+        const payload = {
+            id: productId,
+            qty: 1,
+            store: 'cleaning',
+            variant: '',
+            price: product ? (product.price || 0) : 0,
+            name: product ? (product.name || product.nameEn || '') : '',
+            image: product ? (product.image || product.imageUrl || product.image_url || '') : '',
+            kn: product ? (product.kn || product.nameKn || product.knName || product.kn_name || '') : '',
+            button: activeBtn,
+            openDrawer: true
+        };
+
+        if (window.KSRCart && typeof window.KSRCart.add === 'function') {
+            window.KSRCart.add(payload)
+                .then(data => {
+                    if (data && data.in_flight) return;
+                    if (data && data.success) {
+                        applyCartState(data);
+                    } else {
+                        alert((data && data.error) || 'Failed to add product to cart');
+                    }
+                })
+                .catch(err => {
+                    console.error(err);
+                    alert('Error adding product to cart.');
+                });
+            return;
+        }
+
+        const lockKey = `${productId}||cleaning`;
+        if (_pendingAdds.has(lockKey) || (activeBtn && activeBtn.dataset && activeBtn.dataset.ksrAddBusy === '1')) {
+            return;
+        }
+        _pendingAdds.add(lockKey);
+        if (activeBtn && activeBtn.dataset) {
+            activeBtn.dataset.ksrAddBusy = '1';
+            activeBtn.disabled = true;
+        }
+
         const formData = new FormData();
         formData.append('id', productId);
+        formData.append('qty', 1);
+        formData.append('store', 'cleaning');
+        if (product) {
+            formData.append('name', payload.name);
+            formData.append('kn', payload.kn);
+            formData.append('price', payload.price);
+            formData.append('image', payload.image);
+        }
+        const csrf = window.KSR_CSRF_TOKEN || (document.querySelector('meta[name="ksr-csrf-token"]')?.getAttribute('content') || '');
+        if (csrf) formData.append('csrf_token', csrf);
+
+        fetch('/add_cart.php', {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+            }
+        })
+        .then(res => res.text())
+        .then(text => {
+            let data;
+            try {
+                const jsonStart = text.indexOf('{');
+                if (jsonStart !== -1) {
+                    data = JSON.parse(text.substring(jsonStart));
+                }
+            } catch(e) {
+                console.warn("Cart response parse warning:", text);
+            }
+            if (!data) {
+                console.error("Invalid cart response:", text);
+                return;
+            }
+            if (data.success) {
+                applyCartState(data);
+                openCart();
+            } else {
+                alert(data.error || 'Failed to add product to cart');
+            }
+        })
+        .catch(err => {
+            console.error(err);
+            alert("Error adding product to cart.");
+        })
+        .finally(() => {
+            _pendingAdds.delete(lockKey);
+            if (activeBtn && activeBtn.dataset) {
+                setTimeout(() => {
+                    activeBtn.disabled = false;
+                    delete activeBtn.dataset.ksrAddBusy;
+                }, 320);
+            }
+        });
+    }
+    function updateCartQty(productId, qty) {
+        if (typeof window.updateGlobalCartQty === 'function') {
+            window.updateGlobalCartQty(productId, qty);
+            return;
+        }
+        if (window.KSRCart && typeof window.KSRCart.update === 'function') {
+            window.KSRCart.update(qty <= 0 ? 'remove' : 'update', productId, qty).then(applyCartState);
+            return;
+        }
+        const formData = new FormData();
+        formData.append('action', qty <= 0 ? 'remove' : 'update');
+        formData.append('id', productId);
         formData.append('qty', qty);
-        fetch('../index.php?ajax=update_cart', { method: 'POST', body: formData })
+        const csrf = window.KSR_CSRF_TOKEN || '';
+        if (csrf) formData.append('csrf_token', csrf);
+        fetch('/update_cart.php', {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+            }
+        })
             .then(res => res.json())
             .then(data => {
-                if (data.success) {
-                    cart = data.cart;
-                    updateCartUI();
-                    renderCartItems();
+                if (data && data.success) {
+                    applyCartState(data);
                 }
             })
             .catch(console.error);
     }
     function removeFromCart(productId) {
+        if (typeof window.removeGlobalCartItem === 'function') {
+            window.removeGlobalCartItem(productId);
+            return;
+        }
+        if (window.KSRCart && typeof window.KSRCart.remove === 'function') {
+            window.KSRCart.remove(productId).then(applyCartState);
+            return;
+        }
         const formData = new FormData();
+        formData.append('action', 'remove');
         formData.append('id', productId);
-        fetch('../index.php?ajax=remove_cart', { method: 'POST', body: formData })
+        const csrf = window.KSR_CSRF_TOKEN || '';
+        if (csrf) formData.append('csrf_token', csrf);
+        fetch('/update_cart.php', {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrf ? { 'X-CSRF-Token': csrf } : {})
+            }
+        })
             .then(res => res.json())
             .then(data => {
-                if (data.success) {
-                    cart = data.cart;
-                    updateCartUI();
-                    renderCartItems();
+                if (data && data.success) {
+                    applyCartState(data);
                 }
             })
             .catch(console.error);
     }
     function openCart() {
-        cartSidebar.classList.add('open');
-        overlay.classList.add('active');
-        document.body.style.overflow = 'hidden';
-        renderCartItems();
+        if (typeof window.openCartDrawer === 'function') {
+            window.openCartDrawer();
+        } else {
+            window.location.href = '/cart.php';
+        }
     }
     function closeCart() {
-        cartSidebar.classList.remove('open');
-        overlay.classList.remove('active');
-        document.body.style.overflow = '';
-    }
-    function renderCartItems() {
-        if (!cart.length) {
-            cartItemsContainer.innerHTML = `<div class="empty-cart"><i class="fas fa-shopping-basket"></i><p>Your cart is empty</p></div>`;
-            totalPriceSpan.innerText = '₹0';
-            return;
+        if (typeof window.closeCartDrawer === 'function') {
+            window.closeCartDrawer();
         }
-        let total = 0;
-        let html = '';
-        cart.forEach(item => {
-            const itemTotal = item.price * item.qty;
-            total += itemTotal;
-            html += `
-                <div class="cart-item" data-id="${item.id}">
-                    <div class="cart-item-image">🧹</div>
-                    <div class="cart-item-details">
-                        <div class="cart-item-name">${item.name}</div>
-                        <div class="cart-item-price">₹${item.price} × ${item.qty} = ₹${itemTotal.toFixed(2)}</div>
-                        <div class="cart-item-actions">
-                            <button onclick="window.changeQty('${item.id}', ${item.qty - 1})">-</button>
-                            <span>${item.qty}</span>
-                            <button onclick="window.changeQty('${item.id}', ${item.qty + 1})">+</button>
-                            <button onclick="window.removeItem('${item.id}')"><i class="fas fa-trash-alt"></i></button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        });
-        cartItemsContainer.innerHTML = html;
-        totalPriceSpan.innerText = `₹${total.toFixed(2)}`;
     }
     // ====== RENDER PRODUCTS ======
     function renderTopPicks() {
@@ -903,19 +1070,17 @@ $topPicks = array_slice($products, 0, 6);
         searchTerm = e.target.value;
         renderProducts();
     });
-    cartLink.addEventListener('click', function(e) {
-    e.preventDefault();
-    if (typeof openCart === 'function') { openCart(); } else { window.location.href = '../cart/cart.php'; }
-});
-    closeCartBtn.addEventListener('click', closeCart);
-    overlay.addEventListener('click', closeCart);
-    continueShoppingBtn.addEventListener('click', closeCart);
-    checkoutBtn.addEventListener('click', function() {
-        if (cart.length) {
-            window.location.href = '../checkout/checkout.php';
-        } else {
-            window.showFastCartToast ? window.showFastCartToast('Your cart is empty! Add items to proceed.') : alert('Cart is empty');
-        }
+    if (cartLink && !cartLink.dataset.ksrDrawerBound) {
+        cartLink.dataset.ksrDrawerBound = '1';
+        cartLink.addEventListener('click', function(e) {
+            if (typeof window.openCartDrawer === 'function') {
+                e.preventDefault();
+                window.openCartDrawer();
+            }
+        });
+    }
+    document.addEventListener('ksr:cart-updated', function(e) {
+        if (e && e.detail) applyCartState(e.detail);
     });
     window.addToCart = addToCart;
     window.changeQty = updateCartQty;
@@ -923,8 +1088,11 @@ $topPicks = array_slice($products, 0, 6);
     // ====== INIT ======
     renderTopPicks();
     renderProducts();
-    updateCartUI();
-    renderCartItems();
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', loadCart);
+    } else {
+        loadCart();
+    }
 })();
 </script>
 

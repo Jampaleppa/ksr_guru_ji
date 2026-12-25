@@ -1,0 +1,13 @@
+# KSR Guru Ji — Cloudflare Workers/ Pages configuration
+# Connect: run `npx wrangler login` once, then `npx wrangler deploy`
+# CI (cloudflare-pages.yml) deploys Pages using CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID secrets.
+
+name = "ksr-guru-ji-proxy"
+main = "_worker.js"
+compatibility_date = "2026-12-25"
+
+[vars]
+PROXY_TARGET = "https://ksrguruji.vercel.app"
+
+[[observability.enabled]]
+logs = true

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+  session_start();
 }
 
 /* ============================================================
@@ -28,7 +28,7 @@ const OWNER_WHATSAPP = '918088584421';           // Owner WhatsApp
 
 const DRIVER_NAME    = 'Delivery Partner';
 const DRIVER_PHONE   = '8762474406';
-const DRIVER_WHATSAPP= '918762474406';          // Driver WhatsApp
+const DRIVER_WHATSAPP = '918762474406';          // Driver WhatsApp
 
 const JK_NAME        = 'JK';
 const JK_PHONE       = '8088584421';
@@ -191,7 +191,7 @@ function buildWhatsAppMessage(array $row): string
   $trackUrl = fullTrackUrl($row);
   $pickupMap = mapsSearchUrl($row['pickup_address'], $row['pickup_coords'] ?? '');
   $delivMap  = mapsSearchUrl($row['delivery_address'], $row['delivery_coords'] ?? '');
-  
+
   $msg  = "📦 *KSR GURU JI - PARCEL TO DOOR*\n";
   $msg .= "━━━━━━━━━━━━━━━━━━━━\n";
   $msg .= "🆔 *Order ID:* " . $row['order_code'] . "\n";
@@ -284,10 +284,11 @@ function db_init(): void
     $driver = 'sqlite';
     try {
       $driver = db()->getAttribute(PDO::ATTR_DRIVER_NAME);
-    } catch (\Throwable $e) {}
+    } catch (\Throwable $e) {
+    }
 
     if ($driver === 'sqlite') {
-    db()->exec("CREATE TABLE IF NOT EXISTS parcel_requests (
+      db()->exec("CREATE TABLE IF NOT EXISTS parcel_requests (
             id               INTEGER PRIMARY KEY AUTOINCREMENT,
             order_code       TEXT NOT NULL UNIQUE,
             access_token     TEXT NOT NULL,
@@ -315,31 +316,33 @@ function db_init(): void
             updated_at       TEXT DEFAULT CURRENT_TIMESTAMP
         )");
 
-    // Safe column migrations: check existing columns first to avoid duplicate column exceptions
-    $existing = [];
-    try {
-      $st = db()->query("PRAGMA table_info(parcel_requests)");
-      if ($st) {
-        while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
-          if (!empty($row['name'])) $existing[$row['name']] = true;
+      // Safe column migrations: check existing columns first to avoid duplicate column exceptions
+      $existing = [];
+      try {
+        $st = db()->query("PRAGMA table_info(parcel_requests)");
+        if ($st) {
+          while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+            if (!empty($row['name'])) $existing[$row['name']] = true;
+          }
+        }
+      } catch (\Throwable $e) {
+      }
+
+      $cols = [
+        'pickup_coords'   => "TEXT DEFAULT ''",
+        'delivery_coords' => "TEXT DEFAULT ''",
+        'payment_method'  => "TEXT DEFAULT 'CASH_ON_DELIVERY'"
+      ];
+      foreach ($cols as $col => $def) {
+        if (!isset($existing[$col])) {
+          try {
+            db()->exec("ALTER TABLE parcel_requests ADD COLUMN $col $def");
+          } catch (\Throwable $e) {
+          }
         }
       }
-    } catch (\Throwable $e) {}
-
-    $cols = [
-      'pickup_coords'   => "TEXT DEFAULT ''",
-      'delivery_coords' => "TEXT DEFAULT ''",
-      'payment_method'  => "TEXT DEFAULT 'CASH_ON_DELIVERY'"
-    ];
-    foreach ($cols as $col => $def) {
-      if (!isset($existing[$col])) {
-        try {
-          db()->exec("ALTER TABLE parcel_requests ADD COLUMN $col $def");
-        } catch (\Throwable $e) {}
-      }
-    }
-  } else {
-    db()->exec("CREATE TABLE IF NOT EXISTS parcel_requests (
+    } else {
+      db()->exec("CREATE TABLE IF NOT EXISTS parcel_requests (
             id               INT AUTO_INCREMENT PRIMARY KEY,
             order_code       VARCHAR(32) NOT NULL UNIQUE,
             access_token     VARCHAR(64) NOT NULL,
@@ -367,39 +370,41 @@ function db_init(): void
             updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
-    $existing = [];
-    try {
-      $driver = db()->getAttribute(PDO::ATTR_DRIVER_NAME);
-      if ($driver === 'sqlite') {
-        $st = db()->query("PRAGMA table_info(parcel_requests)");
-        if ($st) {
-          while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
-            if (!empty($row['name'])) $existing[$row['name']] = true;
+      $existing = [];
+      try {
+        $driver = db()->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+          $st = db()->query("PRAGMA table_info(parcel_requests)");
+          if ($st) {
+            while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+              if (!empty($row['name'])) $existing[$row['name']] = true;
+            }
+          }
+        } else {
+          $st = db()->query("SHOW COLUMNS FROM parcel_requests");
+          if ($st) {
+            while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+              if (!empty($row['Field'])) $existing[$row['Field']] = true;
+            }
           }
         }
-      } else {
-        $st = db()->query("SHOW COLUMNS FROM parcel_requests");
-        if ($st) {
-          while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
-            if (!empty($row['Field'])) $existing[$row['Field']] = true;
-          }
-        }
+      } catch (\Throwable $e) {
       }
-    } catch (\Throwable $e) {}
 
-    $cols = [
-      'pickup_coords'   => "VARCHAR(100) DEFAULT ''",
-      'delivery_coords' => "VARCHAR(100) DEFAULT ''",
-      'payment_method'  => "VARCHAR(30) NOT NULL DEFAULT 'CASH_ON_DELIVERY'"
-    ];
-    foreach ($cols as $col => $def) {
-      if (!isset($existing[$col])) {
-        try {
-          db()->exec("ALTER TABLE parcel_requests ADD COLUMN $col $def");
-        } catch (\Throwable $e) {}
+      $cols = [
+        'pickup_coords'   => "VARCHAR(100) DEFAULT ''",
+        'delivery_coords' => "VARCHAR(100) DEFAULT ''",
+        'payment_method'  => "VARCHAR(30) NOT NULL DEFAULT 'CASH_ON_DELIVERY'"
+      ];
+      foreach ($cols as $col => $def) {
+        if (!isset($existing[$col])) {
+          try {
+            db()->exec("ALTER TABLE parcel_requests ADD COLUMN $col $def");
+          } catch (\Throwable $e) {
+          }
+        }
       }
     }
-  }
   } catch (\Throwable $e) {
     // Graceful fallback if database permissions or table creation fail
   }
@@ -655,7 +660,7 @@ if ($page === 'admin' && is_staff()) {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  
+
   <style>
     :root {
       --navy: #0B132B;
@@ -677,8 +682,16 @@ if ($page === 'admin' && is_staff()) {
       --shadow-hover: 0 18px 40px rgba(15, 23, 42, .12);
     }
 
-    * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+    }
+
     body {
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       background: var(--bg);
@@ -686,7 +699,10 @@ if ($page === 'admin' && is_staff()) {
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
-    a { color: inherit; }
+
+    a {
+      color: inherit;
+    }
 
     /* ---------- Top Header Bar ---------- */
     .topbar {
@@ -698,6 +714,7 @@ if ($page === 'admin' && is_staff()) {
       box-shadow: 0 4px 20px rgba(11, 19, 43, .25);
       border-bottom: 1px solid rgba(255, 255, 255, .1);
     }
+
     .topbar .inner {
       max-width: 1120px;
       margin: 0 auto;
@@ -706,12 +723,14 @@ if ($page === 'admin' && is_staff()) {
       align-items: center;
       gap: 16px;
     }
+
     .brand-wrap {
       display: flex;
       align-items: center;
       gap: 12px;
       text-decoration: none;
     }
+
     .brand-logo-img {
       width: 44px;
       height: 44px;
@@ -721,10 +740,12 @@ if ($page === 'admin' && is_staff()) {
       background: white;
       box-shadow: 0 2px 10px rgba(13, 148, 136, .4);
     }
+
     .brand-text {
       display: flex;
       flex-direction: column;
     }
+
     .brand-title {
       font-weight: 900;
       font-size: 18px;
@@ -732,7 +753,11 @@ if ($page === 'admin' && is_staff()) {
       color: #FFFFFF;
       line-height: 1.1;
     }
-    .brand-title span { color: var(--teal-light); }
+
+    .brand-title span {
+      color: var(--teal-light);
+    }
+
     .brand-subtitle {
       font-size: 10.5px;
       letter-spacing: 1px;
@@ -747,6 +772,7 @@ if ($page === 'admin' && is_staff()) {
       gap: 6px;
       flex-wrap: wrap;
     }
+
     .nav a {
       padding: 8px 14px;
       border-radius: 12px;
@@ -759,11 +785,13 @@ if ($page === 'admin' && is_staff()) {
       align-items: center;
       gap: 6px;
     }
+
     .nav a:hover {
       background: rgba(255, 255, 255, .12);
       color: #fff;
       transform: translateY(-1px);
     }
+
     .nav a.on {
       background: var(--teal);
       color: #fff;
@@ -786,6 +814,7 @@ if ($page === 'admin' && is_staff()) {
       margin-bottom: 22px;
       transition: transform .2s, box-shadow .2s;
     }
+
     .card h2 {
       margin: 0 0 4px;
       font-size: 18px;
@@ -795,6 +824,7 @@ if ($page === 'admin' && is_staff()) {
       gap: 10px;
       color: var(--navy);
     }
+
     .card .sub {
       margin: 0 0 18px;
       color: var(--muted);
@@ -806,8 +836,11 @@ if ($page === 'admin' && is_staff()) {
       grid-template-columns: 1fr 1fr;
       gap: 20px;
     }
+
     @media(max-width:780px) {
-      .grid2 { grid-template-columns: 1fr; }
+      .grid2 {
+        grid-template-columns: 1fr;
+      }
     }
 
     /* ---------- Hero Banner ---------- */
@@ -815,6 +848,7 @@ if ($page === 'admin' && is_staff()) {
       text-align: center;
       padding: 28px 18px 10px;
     }
+
     .hero-badge {
       display: inline-flex;
       align-items: center;
@@ -829,6 +863,7 @@ if ($page === 'admin' && is_staff()) {
       letter-spacing: .5px;
       margin-bottom: 12px;
     }
+
     .hero h1 {
       margin: 6px 0 8px;
       font-size: clamp(26px, 5vw, 38px);
@@ -836,6 +871,7 @@ if ($page === 'admin' && is_staff()) {
       letter-spacing: -.5px;
       color: var(--navy);
     }
+
     .hero p {
       margin: 0;
       color: var(--muted);
@@ -857,6 +893,7 @@ if ($page === 'admin' && is_staff()) {
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, .15);
     }
+
     .price-card::after {
       content: "";
       position: absolute;
@@ -868,6 +905,7 @@ if ($page === 'admin' && is_staff()) {
       right: -80px;
       pointer-events: none;
     }
+
     .price-card .lbl {
       position: relative;
       font-size: 12px;
@@ -876,6 +914,7 @@ if ($page === 'admin' && is_staff()) {
       color: #94A3B8;
       font-weight: 800;
     }
+
     .price-card .amt {
       position: relative;
       font-size: 64px;
@@ -885,12 +924,14 @@ if ($page === 'admin' && is_staff()) {
       margin: 8px 0 4px;
       text-shadow: 0 4px 18px rgba(251, 191, 36, .3);
     }
+
     .price-card .note {
       position: relative;
       font-size: 14px;
       font-weight: 700;
       color: #E2E8F0;
     }
+
     .price-card .cod-pill {
       display: inline-flex;
       align-items: center;
@@ -908,7 +949,10 @@ if ($page === 'admin' && is_staff()) {
     }
 
     /* ---------- Form Styles ---------- */
-    .field { margin-bottom: 16px; }
+    .field {
+      margin-bottom: 16px;
+    }
+
     .field label {
       display: flex;
       align-items: center;
@@ -918,8 +962,11 @@ if ($page === 'admin' && is_staff()) {
       color: #334155;
       margin-bottom: 6px;
     }
-    .field .req { color: var(--red); }
-    
+
+    .field .req {
+      color: var(--red);
+    }
+
     input[type=text],
     input[type=tel],
     input[type=number],
@@ -936,14 +983,33 @@ if ($page === 'admin' && is_staff()) {
       color: var(--ink);
       transition: all .15s;
     }
-    input:focus, select:focus, textarea:focus {
+
+    input:focus,
+    select:focus,
+    textarea:focus {
       outline: none;
       border-color: var(--teal);
       box-shadow: 0 0 0 4px rgba(13, 148, 136, .15);
     }
-    textarea { resize: vertical; min-height: 80px; }
-    .err-txt { color: var(--red); font-size: 12.5px; margin-top: 5px; font-weight: 700; }
-    input.bad, select.bad, textarea.bad { border-color: var(--red); background: #FEF2F2; }
+
+    textarea {
+      resize: vertical;
+      min-height: 80px;
+    }
+
+    .err-txt {
+      color: var(--red);
+      font-size: 12.5px;
+      margin-top: 5px;
+      font-weight: 700;
+    }
+
+    input.bad,
+    select.bad,
+    textarea.bad {
+      border-color: var(--red);
+      background: #FEF2F2;
+    }
 
     /* ---------- Live Location Fetcher ---------- */
     .location-btn-row {
@@ -951,6 +1017,7 @@ if ($page === 'admin' && is_staff()) {
       gap: 8px;
       margin-top: 6px;
     }
+
     .btn-gps {
       display: inline-flex;
       align-items: center;
@@ -965,10 +1032,12 @@ if ($page === 'admin' && is_staff()) {
       cursor: pointer;
       transition: all .15s;
     }
+
     .btn-gps:hover {
       background: #E0F2FE;
       border-color: #7DD3FC;
     }
+
     .gps-status {
       display: none;
       font-size: 12px;
@@ -986,6 +1055,7 @@ if ($page === 'admin' && is_staff()) {
       margin-top: 12px;
       padding-top: 16px;
     }
+
     .trow {
       display: flex;
       justify-content: space-between;
@@ -993,6 +1063,7 @@ if ($page === 'admin' && is_staff()) {
       padding: 6px 0;
       color: #475569;
     }
+
     .trow.big {
       font-size: 22px;
       font-weight: 900;
@@ -1012,6 +1083,7 @@ if ($page === 'admin' && is_staff()) {
       align-items: center;
       gap: 14px;
     }
+
     .cod-box-icon {
       width: 44px;
       height: 44px;
@@ -1024,11 +1096,13 @@ if ($page === 'admin' && is_staff()) {
       font-size: 22px;
       flex-shrink: 0;
     }
+
     .cod-box-text strong {
       display: block;
       color: #166534;
       font-size: 15px;
     }
+
     .cod-box-text span {
       font-size: 13px;
       color: #15803D;
@@ -1042,11 +1116,13 @@ if ($page === 'admin' && is_staff()) {
       gap: 12px;
       margin: 14px 0 12px;
     }
+
     @media (max-width: 480px) {
       .pay-methods-grid {
         grid-template-columns: 1fr;
       }
     }
+
     .pay-method-card {
       border: 2px solid #E2E8F0;
       border-radius: 12px;
@@ -1059,20 +1135,24 @@ if ($page === 'admin' && is_staff()) {
       transition: all .2s ease;
       user-select: none;
     }
+
     .pay-method-card:hover {
       border-color: #CBD5E1;
       background: #F8FAFC;
     }
+
     .pay-method-card.active {
       border-color: #0284C7;
       background: #F0F9FF;
       box-shadow: 0 0 0 1px #0284C7;
     }
+
     .pay-method-card.active.cod {
       border-color: #16A34A;
       background: #F0FDF4;
       box-shadow: 0 0 0 1px #16A34A;
     }
+
     .pm-icon {
       width: 38px;
       height: 38px;
@@ -1083,17 +1163,20 @@ if ($page === 'admin' && is_staff()) {
       font-size: 18px;
       flex-shrink: 0;
     }
+
     .pm-title {
       font-weight: 700;
       font-size: 14px;
       color: #0F172A;
       display: block;
     }
+
     .pm-desc {
       font-size: 11.5px;
       color: #64748B;
       display: block;
     }
+
     .upi-box-highlight {
       background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%);
       border: 2px solid #7DD3FC;
@@ -1119,23 +1202,54 @@ if ($page === 'admin' && is_staff()) {
       transition: all .2s;
       width: 100%;
     }
-    .btn:active { transform: translateY(1px); }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
     .btn-primary {
       background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%);
       color: #fff;
       box-shadow: 0 8px 24px rgba(13, 148, 136, .35);
     }
+
     .btn-primary:hover {
       background: #0F766E;
       transform: translateY(-2px);
       box-shadow: 0 12px 30px rgba(13, 148, 136, .45);
     }
-    .btn-navy { background: var(--navy); color: #fff; }
-    .btn-navy:hover { background: var(--navy-light); }
-    .btn-ghost { background: #fff; color: var(--navy); border: 1.5px solid var(--line); }
-    .btn-ghost:hover { border-color: var(--navy); }
-    .btn-sm { padding: 9px 14px; font-size: 13px; border-radius: 10px; width: auto; }
-    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn-navy {
+      background: var(--navy);
+      color: #fff;
+    }
+
+    .btn-navy:hover {
+      background: var(--navy-light);
+    }
+
+    .btn-ghost {
+      background: #fff;
+      color: var(--navy);
+      border: 1.5px solid var(--line);
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--navy);
+    }
+
+    .btn-sm {
+      padding: 9px 14px;
+      font-size: 13px;
+      border-radius: 10px;
+      width: auto;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
 
     /* ---------- WhatsApp Buttons ---------- */
     .btn-wa-owner {
@@ -1152,10 +1266,12 @@ if ($page === 'admin' && is_staff()) {
       box-shadow: 0 4px 14px rgba(37, 211, 102, .3);
       transition: all .2s;
     }
+
     .btn-wa-owner:hover {
       transform: translateY(-2px);
       box-shadow: 0 8px 22px rgba(37, 211, 102, .45);
     }
+
     .btn-wa-driver {
       background: linear-gradient(135deg, #0D9488 0%, #083344 100%);
       color: #fff !important;
@@ -1170,6 +1286,7 @@ if ($page === 'admin' && is_staff()) {
       box-shadow: 0 4px 14px rgba(13, 148, 136, .3);
       transition: all .2s;
     }
+
     .btn-wa-driver:hover {
       transform: translateY(-2px);
       box-shadow: 0 8px 22px rgba(13, 148, 136, .45);
@@ -1185,20 +1302,50 @@ if ($page === 'admin' && is_staff()) {
       letter-spacing: .4px;
       text-transform: uppercase;
     }
-    .b-green { background: #DCFCE7; color: #15803D; }
-    .b-amber { background: #FEF3C7; color: #B45309; }
-    .b-red   { background: #FEE2E2; color: #B91C1C; }
-    .b-blue  { background: #DBEAFE; color: #1D4ED8; }
-    .b-teal  { background: #CCFBF1; color: #0F766E; }
-    .b-grey  { background: #E2E8F0; color: #475569; }
+
+    .b-green {
+      background: #DCFCE7;
+      color: #15803D;
+    }
+
+    .b-amber {
+      background: #FEF3C7;
+      color: #B45309;
+    }
+
+    .b-red {
+      background: #FEE2E2;
+      color: #B91C1C;
+    }
+
+    .b-blue {
+      background: #DBEAFE;
+      color: #1D4ED8;
+    }
+
+    .b-teal {
+      background: #CCFBF1;
+      color: #0F766E;
+    }
+
+    .b-grey {
+      background: #E2E8F0;
+      color: #475569;
+    }
 
     /* ---------- Timeline ---------- */
-    .timeline { list-style: none; margin: 0; padding: 0; }
+    .timeline {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
     .timeline li {
       position: relative;
       padding: 0 0 24px 36px;
       font-size: 14px;
     }
+
     .timeline li::before {
       content: "";
       position: absolute;
@@ -1211,6 +1358,7 @@ if ($page === 'admin' && is_staff()) {
       border: 3px solid var(--line);
       z-index: 2;
     }
+
     .timeline li::after {
       content: "";
       position: absolute;
@@ -1220,17 +1368,40 @@ if ($page === 'admin' && is_staff()) {
       width: 2px;
       background: var(--line);
     }
-    .timeline li:last-child { padding-bottom: 0; }
-    .timeline li:last-child::after { display: none; }
-    .timeline li.done::before { background: var(--green); border-color: var(--green); }
-    .timeline li.done::after { background: var(--green); }
+
+    .timeline li:last-child {
+      padding-bottom: 0;
+    }
+
+    .timeline li:last-child::after {
+      display: none;
+    }
+
+    .timeline li.done::before {
+      background: var(--green);
+      border-color: var(--green);
+    }
+
+    .timeline li.done::after {
+      background: var(--green);
+    }
+
     .timeline li.now::before {
       background: #F59E0B;
       border-color: #F59E0B;
       box-shadow: 0 0 0 6px rgba(245, 158, 11, .25);
     }
-    .timeline li .t { font-weight: 800; font-size: 15px; }
-    .timeline li .d { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+    .timeline li .t {
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .timeline li .d {
+      color: var(--muted);
+      font-size: 13px;
+      margin-top: 2px;
+    }
 
     /* ---------- Notice / Toast ---------- */
     .notice {
@@ -1243,8 +1414,18 @@ if ($page === 'admin' && is_staff()) {
       align-items: center;
       gap: 10px;
     }
-    .n-ok { background: #DCFCE7; color: #15803D; border: 1px solid #BBF7D0; }
-    .n-err { background: #FEE2E2; color: #B91C1C; border: 1px solid #FECACA; }
+
+    .n-ok {
+      background: #DCFCE7;
+      color: #15803D;
+      border: 1px solid #BBF7D0;
+    }
+
+    .n-err {
+      background: #FEE2E2;
+      color: #B91C1C;
+      border: 1px solid #FECACA;
+    }
 
     /* ---------- Tables & Stats ---------- */
     .tbl-wrap {
@@ -1252,7 +1433,15 @@ if ($page === 'admin' && is_staff()) {
       border: 1px solid var(--line);
       border-radius: 14px;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 760px; background: #fff; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      min-width: 760px;
+      background: #fff;
+    }
+
     th {
       background: #F1F5F9;
       text-align: left;
@@ -1264,8 +1453,16 @@ if ($page === 'admin' && is_staff()) {
       font-weight: 800;
       white-space: nowrap;
     }
-    td { padding: 12px 14px; border-top: 1px solid var(--line); vertical-align: top; }
-    tr:hover td { background: #F8FAFC; }
+
+    td {
+      padding: 12px 14px;
+      border-top: 1px solid var(--line);
+      vertical-align: top;
+    }
+
+    tr:hover td {
+      background: #F8FAFC;
+    }
 
     .stats {
       display: grid;
@@ -1273,6 +1470,7 @@ if ($page === 'admin' && is_staff()) {
       gap: 14px;
       margin-bottom: 22px;
     }
+
     .stat {
       background: #fff;
       border: 1px solid var(--line);
@@ -1280,8 +1478,20 @@ if ($page === 'admin' && is_staff()) {
       padding: 16px 18px;
       box-shadow: var(--shadow);
     }
-    .stat .k { font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); font-weight: 800; }
-    .stat .v { font-size: 26px; font-weight: 900; margin-top: 4px; }
+
+    .stat .k {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .7px;
+      color: var(--muted);
+      font-weight: 800;
+    }
+
+    .stat .v {
+      font-size: 26px;
+      font-weight: 900;
+      margin-top: 4px;
+    }
 
     /* ---------- How It Works Steps ---------- */
     .steps {
@@ -1289,6 +1499,7 @@ if ($page === 'admin' && is_staff()) {
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 16px;
     }
+
     .step {
       background: #fff;
       border: 1px solid var(--line);
@@ -1296,6 +1507,7 @@ if ($page === 'admin' && is_staff()) {
       padding: 20px 18px;
       box-shadow: var(--shadow);
     }
+
     .step .n {
       width: 36px;
       height: 36px;
@@ -1308,8 +1520,19 @@ if ($page === 'admin' && is_staff()) {
       font-weight: 900;
       margin-bottom: 12px;
     }
-    .step h3 { margin: 0 0 6px; font-size: 15px; font-weight: 800; }
-    .step p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+
+    .step h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    .step p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
 
     /* ---------- Features Grid ---------- */
     .feat {
@@ -1317,6 +1540,7 @@ if ($page === 'admin' && is_staff()) {
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
       gap: 14px;
     }
+
     .feat .f {
       border: 1px solid var(--line);
       background: #fff;
@@ -1325,9 +1549,22 @@ if ($page === 'admin' && is_staff()) {
       text-align: center;
       box-shadow: var(--shadow);
     }
-    .feat .f .ic { font-size: 28px; }
-    .feat .f .t { font-weight: 800; font-size: 14px; margin-top: 8px; }
-    .feat .f .d { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+
+    .feat .f .ic {
+      font-size: 28px;
+    }
+
+    .feat .f .t {
+      font-weight: 800;
+      font-size: 14px;
+      margin-top: 8px;
+    }
+
+    .feat .f .d {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
 
     /* ---------- Section Headers ---------- */
     .sec-head {
@@ -1336,6 +1573,7 @@ if ($page === 'admin' && is_staff()) {
       gap: 14px;
       margin: 10px 0 16px;
     }
+
     .sec-head h2 {
       margin: 0;
       font-size: 19px;
@@ -1345,7 +1583,12 @@ if ($page === 'admin' && is_staff()) {
       gap: 8px;
       color: var(--navy);
     }
-    .sec-head .line { flex: 1; height: 1.5px; background: var(--line); }
+
+    .sec-head .line {
+      flex: 1;
+      height: 1.5px;
+      background: var(--line);
+    }
 
     /* ---------- WhatsApp Share Showcase Banner ---------- */
     .wa-share-card {
@@ -1356,6 +1599,7 @@ if ($page === 'admin' && is_staff()) {
       margin-bottom: 22px;
       box-shadow: 0 8px 24px rgba(22, 163, 74, .12);
     }
+
     .wa-share-card h3 {
       margin: 0 0 6px;
       font-size: 18px;
@@ -1365,6 +1609,7 @@ if ($page === 'admin' && is_staff()) {
       align-items: center;
       gap: 8px;
     }
+
     .wa-share-card p {
       margin: 0 0 16px;
       color: #15803D;
@@ -1379,9 +1624,22 @@ if ($page === 'admin' && is_staff()) {
       padding: 8px 0;
       border-bottom: 1px dashed var(--line);
     }
-    .key-value:last-child { border-bottom: 0; }
-    .key-value .k { color: var(--muted); min-width: 130px; font-weight: 700; }
-    .key-value .v { font-weight: 700; word-break: break-word; color: #0F172A; }
+
+    .key-value:last-child {
+      border-bottom: 0;
+    }
+
+    .key-value .k {
+      color: var(--muted);
+      min-width: 130px;
+      font-weight: 700;
+    }
+
+    .key-value .v {
+      font-weight: 700;
+      word-break: break-word;
+      color: #0F172A;
+    }
 
     /* ---------- Footer ---------- */
     .foot {
@@ -1390,7 +1648,10 @@ if ($page === 'admin' && is_staff()) {
       font-size: 13px;
       padding: 16px 18px 100px;
     }
-    .foot b { color: var(--navy); }
+
+    .foot b {
+      color: var(--navy);
+    }
 
     /* ---------- Sticky CTA ---------- */
     .sticky-cta {
@@ -1406,18 +1667,46 @@ if ($page === 'admin' && is_staff()) {
       border-top: 1px solid var(--line);
       box-shadow: 0 -8px 24px rgba(15, 23, 42, .12);
     }
-    @media(max-width:780px) { .sticky-cta { display: block; } }
+
+    @media(max-width:780px) {
+      .sticky-cta {
+        display: block;
+      }
+    }
 
     /* ---------- Print Slip ---------- */
-    .slip { display: none; }
+    .slip {
+      display: none;
+    }
+
     @media print {
-      .topbar, .nav, .sticky-cta, .btn, .foot, .no-print, #toTop, #toast { display: none !important; }
-      body { background: #fff; }
-      .card { box-shadow: none; border: 1px solid #ccc; }
-      .slip { display: block !important; }
+
+      .topbar,
+      .nav,
+      .sticky-cta,
+      .btn,
+      .foot,
+      .no-print,
+      #toTop,
+      #toast {
+        display: none !important;
+      }
+
+      body {
+        background: #fff;
+      }
+
+      .card {
+        box-shadow: none;
+        border: 1px solid #ccc;
+      }
+
+      .slip {
+        display: block !important;
+      }
     }
   </style>
-    <link rel="stylesheet" href="../mobile-app.css?v=3.0" />
+  <link rel="stylesheet" href="../mobile-app.css?v=3.0" />
 </head>
 
 <body>
@@ -1539,7 +1828,7 @@ if ($page === 'admin' && is_staff()) {
               <textarea name="pickup_address" id="pickup_address" class="<?= isset($errors['pickup_address']) ? 'bad' : '' ?>"
                 placeholder="House / Shop no., street, colony, area"><?= h($form['pickup_address'] ?? '') ?></textarea>
               <?php if (isset($errors['pickup_address'])): ?><div class="err-txt"><?= h($errors['pickup_address']) ?></div><?php endif; ?>
-              
+
               <!-- Live Location Fetcher -->
               <input type="hidden" name="pickup_coords" id="pickup_coords" value="<?= h($form['pickup_coords'] ?? '') ?>">
               <div class="location-btn-row">
@@ -1605,7 +1894,7 @@ if ($page === 'admin' && is_staff()) {
         <div class="card">
           <h2><i class="fas fa-boxes" style="color:#D97706"></i> 3. Parcel Information &amp; Payment</h2>
           <p class="sub">Specify the contents and choose your preferred payment method (Cash on Delivery or Instant UPI).</p>
-          
+
           <div class="grid2">
             <div>
               <div class="field">
@@ -1625,7 +1914,7 @@ if ($page === 'admin' && is_staff()) {
                 <?php if (isset($errors['weight'])): ?><div class="err-txt"><?= h($errors['weight']) ?></div><?php endif; ?>
               </div>
             </div>
-            
+
             <div class="field" style="margin-bottom:0">
               <label>Description of Contents <span style="color:var(--muted);font-weight:600">(Optional)</span></label>
               <textarea name="description" placeholder="Short description of what is inside the parcel (e.g. key, books, urgent documents)"><?= h($form['description'] ?? '') ?></textarea>
@@ -1638,7 +1927,7 @@ if ($page === 'admin' && is_staff()) {
               Choose Payment Method
             </label>
             <input type="hidden" name="payment_method" id="parcel-pay-method" value="<?= h($form['payment_method'] ?? 'CASH_ON_DELIVERY') ?>">
-            
+
             <div class="pay-methods-grid">
               <div class="pay-method-card cod <?= ($form['payment_method'] ?? 'CASH_ON_DELIVERY') === 'CASH_ON_DELIVERY' ? 'active' : '' ?>" id="tab-cod" onclick="selectParcelPayment('CASH_ON_DELIVERY')">
                 <div class="pm-icon" style="background:#DCFCE7; color:#16A34A;">
@@ -1672,7 +1961,16 @@ if ($page === 'admin' && is_staff()) {
 
             <!-- UPI Highlight Box -->
             <?php
-            $trParcel = 'KSRP' . substr((string)time(), -7);
+            @require_once __DIR__ . '/../payment-methods/upi/config.php';
+            $parcelUpiCfg = function_exists('getUpiConfig') ? getUpiConfig(function_exists('db') ? db() : null) : ['upi_id' => '', 'merchant_name' => 'KSR GURU JI', 'qr_image_path' => '', 'is_configured' => false];
+            $parcelUpiId  = (string)($parcelUpiCfg['upi_id'] ?? '');
+            $parcelUpiPn  = (string)($parcelUpiCfg['merchant_name'] ?? 'KSR GURU JI');
+            $parcelQrPath = (string)($parcelUpiCfg['qr_image_path'] ?? '');
+            $trParcel     = 'KSRP' . substr((string)time(), -7);
+            $parcelDeepUri = ($parcelUpiId !== '' && function_exists('ksrBuildUpiPayUri'))
+              ? ksrBuildUpiPayUri($parcelUpiId, $parcelUpiPn, parcel_charge(), 'Parcel Delivery Fee', $trParcel, '5411')
+              : '';
+            $parcelQuery = ($parcelDeepUri !== '') ? substr($parcelDeepUri, strlen('upi://pay?')) : '';
             ?>
             <div class="upi-box-highlight" id="upi-box-panel" style="display:<?= ($form['payment_method'] ?? '') === 'UPI' ? 'block' : 'none' ?>;">
               <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
@@ -1681,42 +1979,52 @@ if ($page === 'admin' && is_staff()) {
                 </div>
                 <div>
                   <strong style="color:#0369A1; font-size:15px; display:block;">Instant UPI Payment (<?= money(parcel_charge()) ?>)</strong>
-                  <span style="color:#0284C7; font-size:12.5px;">Fast &bull; ICICI/SBI Bank-limit bypass &bull; Direct Driver Dispatch</span>
+                  <span style="color:#0284C7; font-size:12.5px;">Fast &bull; Verified Merchant UPI &bull; Direct Driver Dispatch</span>
                 </div>
               </div>
 
-              <!-- 1-Click Mobile Launchers -->
-              <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">Tap any app to pay directly:</div>
-              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; margin-bottom:14px;">
-                <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?= parcel_charge() ?>&cu=INR&tn=Parcel%20Delivery%20Fee&tr=<?= $trParcel ?>&mc=5411#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end"
-                   style="display:flex; align-items:center; justify-content:center; gap:6px; background:#4285F4; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
-                  <i class="fab fa-google-pay" style="font-size:16px;"></i> Google Pay
-                </a>
-                <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?= parcel_charge() ?>&cu=INR&tn=Parcel%20Delivery%20Fee&tr=<?= $trParcel ?>&mc=5411#Intent;scheme=upi;package=com.phonepe.app;end"
-                   style="display:flex; align-items:center; justify-content:center; gap:6px; background:#5F259F; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
-                  <i class="fas fa-mobile-alt"></i> PhonePe
-                </a>
-                <a href="intent://pay?pa=9590902742@ptyes&pn=KSR%20GURU%20JI&am=<?= parcel_charge() ?>&cu=INR&tn=Parcel%20Delivery%20Fee&tr=<?= $trParcel ?>&mc=5411#Intent;scheme=net.one97.paytm;end"
-                   style="display:flex; align-items:center; justify-content:center; gap:6px; background:#00BAF2; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
-                  <i class="fas fa-wallet"></i> Paytm
-                </a>
-                <a href="intent://pay?pa=8088584421@apl&pn=KSR%20GURU%20JI&am=<?= parcel_charge() ?>&cu=INR&tn=Parcel%20Delivery%20Fee&tr=<?= $trParcel ?>&mc=5411#Intent;scheme=in.amazon.mShop.android.shopping;end"
-                   style="display:flex; align-items:center; justify-content:center; gap:6px; background:#FF9900; color:#111; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
-                  <i class="fab fa-amazon"></i> Amazon Pay
-                </a>
-              </div>
-
-              <!-- QR Code & Manual Copy -->
-              <div style="display:flex; align-items:center; gap:14px; background:white; border:1px solid #BAE6FD; border-radius:10px; padding:12px; margin-bottom:12px; flex-wrap:wrap;">
-                <img src="/images/ksr_upi_qr.png" alt="Scan UPI QR" style="width:110px; height:110px; border-radius:8px; border:1px solid #E2E8F0; object-fit:contain; background:white; padding:4px;" onerror="this.onerror=null;this.src='https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=upi%3A%2F%2Fpay%3Fpa%3D9590902742%40axl%26pn%3DKSR%2520GURU%2520JI%26am%3D<?= rawurlencode((string)parcel_charge()) ?>%26cu%3DINR%26tn%3DParcel%2520Delivery%2520Fee';">
-                <div style="flex:1; min-width:180px;">
-                  <span style="font-size:11px; text-transform:uppercase; color:#64748B; font-weight:700; display:block;">Or scan QR &amp; pay <?= money(parcel_charge()) ?> to:</span>
-                  <div style="font-family:monospace; font-weight:800; font-size:14px; color:#0F172A; margin:3px 0;">9590902742@axl</div>
-                  <button type="button" onclick="copyUpiVpa('9590902742@axl', this)" style="border:1px solid #CBD5E1; background:#F8FAFC; padding:4px 10px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">
-                    <i class="fas fa-copy"></i> Copy UPI ID
-                  </button>
+              <?php if ($parcelUpiId !== '' && $parcelQuery !== ''): ?>
+                <!-- 1-Click Mobile Launchers -->
+                <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">Tap any app to pay directly:</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; margin-bottom:14px;">
+                  <a href="intent://pay?<?= h($parcelQuery) ?>#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end"
+                    style="display:flex; align-items:center; justify-content:center; gap:6px; background:#4285F4; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
+                    <i class="fab fa-google-pay" style="font-size:16px;"></i> Google Pay
+                  </a>
+                  <a href="intent://pay?<?= h($parcelQuery) ?>#Intent;scheme=upi;package=com.phonepe.app;end"
+                    style="display:flex; align-items:center; justify-content:center; gap:6px; background:#5F259F; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
+                    <i class="fas fa-mobile-alt"></i> PhonePe
+                  </a>
+                  <a href="intent://pay?<?= h($parcelQuery) ?>#Intent;scheme=net.one97.paytm;end"
+                    style="display:flex; align-items:center; justify-content:center; gap:6px; background:#00BAF2; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
+                    <i class="fas fa-wallet"></i> Paytm
+                  </a>
+                  <a href="intent://pay?<?= h($parcelQuery) ?>#Intent;scheme=in.amazon.mShop.android.shopping;end"
+                    style="display:flex; align-items:center; justify-content:center; gap:6px; background:#FF9900; color:#111; padding:8px 10px; border-radius:8px; font-weight:700; font-size:12.5px; text-decoration:none;">
+                    <i class="fab fa-amazon"></i> Amazon Pay
+                  </a>
                 </div>
-              </div>
+
+                <!-- QR Code & Manual Copy -->
+                <div style="display:flex; align-items:center; gap:14px; background:white; border:1px solid #BAE6FD; border-radius:10px; padding:12px; margin-bottom:12px; flex-wrap:wrap;">
+                  <?php if ($parcelQrPath !== '' && is_file(__DIR__ . '/../' . ltrim($parcelQrPath, '/'))): ?>
+                    <img src="<?= h('/' . ltrim($parcelQrPath, '/')) ?>" alt="Scan UPI QR" style="width:110px; height:110px; border-radius:8px; border:1px solid #E2E8F0; object-fit:contain; background:white; padding:4px;">
+                  <?php else: ?>
+                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=<?= rawurlencode($parcelDeepUri) ?>" alt="Scan UPI QR" style="width:110px; height:110px; border-radius:8px; border:1px solid #E2E8F0; object-fit:contain; background:white; padding:4px;">
+                  <?php endif; ?>
+                  <div style="flex:1; min-width:180px;">
+                    <span style="font-size:11px; text-transform:uppercase; color:#64748B; font-weight:700; display:block;">Or scan QR &amp; pay <?= money(parcel_charge()) ?> to:</span>
+                    <div style="font-family:monospace; font-weight:800; font-size:14px; color:#0F172A; margin:3px 0;"><?= h($parcelUpiId) ?></div>
+                    <button type="button" onclick="copyUpiVpa(<?= htmlspecialchars(json_encode($parcelUpiId), ENT_QUOTES, 'UTF-8') ?>, this)" style="border:1px solid #CBD5E1; background:#F8FAFC; padding:4px 10px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">
+                      <i class="fas fa-copy"></i> Copy UPI ID
+                    </button>
+                  </div>
+                </div>
+              <?php else: ?>
+                <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#92400E; margin-bottom:12px;">
+                  Merchant UPI is not configured yet. Please select <strong>Cash on Delivery</strong> or configure UPI in Admin Payment Settings.
+                </div>
+              <?php endif; ?>
 
               <!-- UTR Reference Input -->
               <div class="field" style="margin-bottom:0;">
@@ -1777,7 +2085,7 @@ if ($page === 'admin' && is_staff()) {
         </div>
       </div>
 
-    <?php /* ============================================================
+      <?php /* ============================================================
        PAGE: TRACK (Track Parcel + WhatsApp Share All Details)
        ============================================================ */ ?>
     <?php elseif ($page === 'track'): ?>
@@ -1822,14 +2130,14 @@ if ($page === 'admin' && is_staff()) {
         <div class="wa-share-card no-print">
           <h3><i class="fab fa-whatsapp" style="font-size:24px;"></i> Share All Details via WhatsApp</h3>
           <p>Instantly notify the Owner and Delivery Partner with complete pickup, drop, GPS location, and payment details:</p>
-          
+
           <div class="btn-row">
             <!-- Share with Owner (8088584421) -->
             <a class="btn-wa-owner" target="_blank" rel="noopener"
               href="<?= h(waLink(OWNER_WHATSAPP, $waMsg)) ?>">
               <i class="fab fa-whatsapp"></i> Share with Owner (<?= h(OWNER_PHONE) ?>)
             </a>
-            
+
             <!-- Share with Driver / Delivery Team (8762474406) -->
             <a class="btn-wa-driver" target="_blank" rel="noopener"
               href="<?= h(waLink(DRIVER_WHATSAPP, $waMsg)) ?>">
@@ -2014,7 +2322,7 @@ if ($page === 'admin' && is_staff()) {
 
       <?php endif; ?>
 
-    <?php /* ============================================================
+      <?php /* ============================================================
        PAGE: DRIVER (Delivery Partner Portal)
        ============================================================ */ ?>
     <?php elseif ($page === 'driver'): ?>
@@ -2180,7 +2488,7 @@ if ($page === 'admin' && is_staff()) {
         <?php endforeach; ?>
       <?php endif; ?>
 
-    <?php /* ============================================================
+      <?php /* ============================================================
        PAGE: ADMIN (Full Control Center)
        ============================================================ */ ?>
     <?php elseif ($page === 'admin'): ?>
@@ -2395,7 +2703,7 @@ if ($page === 'admin' && is_staff()) {
       <b style="font-size:15px;"><?= h(APP_NAME) ?></b> &bull; <?= h(SHOP_TAGLINE) ?>
     </div>
     <div>Door Delivery Service &bull; Fixed <?= money(parcel_charge()) ?> Cash on Delivery &bull; <?= h(SHOP_ADDRESS) ?></div>
-    
+
     <!-- WhatsApp & Phone Contacts -->
     <div style="margin-top:14px; display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
       <a class="btn-wa-owner" target="_blank" rel="noopener"
@@ -2430,7 +2738,7 @@ if ($page === 'admin' && is_staff()) {
     function fetchLiveGPS(type) {
       var statusEl = document.getElementById(type + '_gps_status');
       var coordsEl = document.getElementById(type + '_coords');
-      var addrEl   = document.getElementById(type + '_address');
+      var addrEl = document.getElementById(type + '_address');
 
       if (!navigator.geolocation) {
         alert('Geolocation is not supported by your browser.');
@@ -2486,8 +2794,13 @@ if ($page === 'admin' && is_staff()) {
           e.preventDefault();
           var first = f.querySelector('.bad');
           if (first) {
-            first.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            first.focus({ preventScroll: true });
+            first.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center'
+            });
+            first.focus({
+              preventScroll: true
+            });
           }
         }
       });
@@ -2544,16 +2857,18 @@ if ($page === 'admin' && is_staff()) {
       navigator.clipboard.writeText(vpa).then(function() {
         var old = btn.innerHTML;
         btn.innerHTML = '<i class="fas fa-check"></i> Copied!';
-        setTimeout(function() { btn.innerHTML = old; }, 2000);
+        setTimeout(function() {
+          btn.innerHTML = old;
+        }, 2000);
       }).catch(function() {
         prompt('Copy UPI ID:', vpa);
       });
     }
   </script>
 
-    <!-- Mobile Bottom Navigation -->
-    <?php if (file_exists(__DIR__ . '/../mobile-bottom-nav.php')) require_once __DIR__ . '/../mobile-bottom-nav.php'; ?>
-    <script src="/assets/js/mobile-app.js?v=3.0" defer></script>
+  <!-- Mobile Bottom Navigation -->
+  <?php if (file_exists(__DIR__ . '/../mobile-bottom-nav.php')) require_once __DIR__ . '/../mobile-bottom-nav.php'; ?>
+  <script src="/assets/js/mobile-app.js?v=3.0" defer></script>
 </body>
 
 </html>

@@ -44,25 +44,27 @@ $isOpen = !$order['driver_id'] && !$order['delivery_boy_id'];
 $isDone = in_array($order['status'], ['delivered', 'cancelled'], true);
 
 $upiCfg = function_exists('getUpiConfig') ? getUpiConfig(delivery_db()) : [
-    'upi_id' => 'jyampallepparathod-1@oksbi',
+    'upi_id' => '',
     'merchant_name' => 'KSR GURU JI',
-    'qr_image_path' => '/images/ksr_upi_qr.png',
+    'qr_image_path' => '',
 ];
-$upiId = (string) ($upiCfg['upi_id'] ?? 'jyampallepparathod-1@oksbi');
+$upiId = (string) ($upiCfg['upi_id'] ?? '');
 $upiMerchant = (string) ($upiCfg['merchant_name'] ?? 'KSR GURU JI');
-$qrPath = '/images/ksr_upi_qr.png';
-foreach ([(string)($upiCfg['qr_image_path'] ?? ''), '/images/ksr_upi_qr.png', '/QR.png', '/images/QR.png', '/images/payment_qr.png'] as $candQr) {
-    if ($candQr !== '' && is_file(__DIR__ . '/..' . '/' . ltrim($candQr, '/'))) {
+$qrPath = '';
+if ($upiId !== '') {
+    $candQr = trim((string)($upiCfg['qr_image_path'] ?? ''));
+    if ($candQr !== '' && is_file(__DIR__ . '/../' . ltrim($candQr, '/'))) {
         $qrPath = '/' . ltrim($candQr, '/');
-        break;
     }
 }
 $amtDue = number_format((float) ($order['net_amount'] ?? $order['total'] ?? 0), 2, '.', '');
-$upiDeepLink = 'upi://pay?pa=' . rawurlencode($upiId)
-    . '&pn=' . rawurlencode($upiMerchant)
-    . '&am=' . $amtDue
-    . '&tn=' . rawurlencode('Order ' . ($order['order_number'] ?? $orderId))
-    . '&cu=INR';
+$upiDeepLink = ($upiId !== '')
+    ? ('upi://pay?pa=' . rawurlencode($upiId)
+        . '&pn=' . rawurlencode($upiMerchant)
+        . '&am=' . $amtDue
+        . '&tn=' . rawurlencode('Order ' . ($order['order_number'] ?? $orderId))
+        . '&cu=INR')
+    : '';
 $invoiceAbsUrl = function_exists('ksr_invoice_url') ? ksr_invoice_url($order, true) : ('/invoice.php?id=' . $orderId);
 $invoiceRelUrl = function_exists('ksr_invoice_url') ? ksr_invoice_url($order, false) : ('/invoice.php?id=' . $orderId);
 $payStatus = strtolower((string) ($order['payment_status'] ?? ($payment['status'] ?? 'pending')));
@@ -220,32 +222,48 @@ delivery_layout('Order ' . $order['order_number'], 'orders', function () use ($o
                 </div>
 
                 <div id="payPaneQr" style="display:none;padding:12px;border-radius:12px;background:var(--p-soft);border:1px solid #e2e8f0;text-align:center;">
-                    <img src="<?= e($qrPath) ?>" alt="KSR GURU JI UPI QR" style="width:190px;max-width:100%;border-radius:12px;border:1px solid #cbd5e1;background:#fff;padding:6px;margin-bottom:8px;">
-                    <div style="font-size:.88rem;margin-bottom:8px;">
-                        Merchant UPI ID: <strong style="font-family:monospace"><?= e($upiId) ?></strong>
-                        <button type="button" class="dp-btn dp-btn-soft dp-btn-sm" onclick="copyText(<?= json_encode($upiId) ?>, 'UPI ID copied!')" style="margin-left:6px;"><i class="fa-solid fa-copy"></i> Copy</button>
-                    </div>
-                    <input type="text" id="qrUtrInput" class="dp-input" placeholder="Enter Customer 12-digit UTR / Ref No." style="margin-bottom:10px;">
-                    <button type="button" class="dp-btn dp-btn-primary dp-btn-block" onclick="collectPayment('qr')">
-                        <i class="fa-solid fa-check-double"></i> Confirm QR Payment (<?= e(delivery_money($order['total'])) ?>)
-                    </button>
+                    <?php if ($upiId !== ''): ?>
+                        <?php if ($qrPath !== ''): ?>
+                            <img src="<?= e($qrPath) ?>" alt="KSR GURU JI UPI QR" style="width:190px;max-width:100%;border-radius:12px;border:1px solid #cbd5e1;background:#fff;padding:6px;margin-bottom:8px;">
+                        <?php elseif ($upiDeepLink !== ''): ?>
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=190x190&data=<?= rawurlencode($upiDeepLink) ?>" alt="KSR GURU JI UPI QR" style="width:190px;max-width:100%;border-radius:12px;border:1px solid #cbd5e1;background:#fff;padding:6px;margin-bottom:8px;">
+                        <?php endif; ?>
+                        <div style="font-size:.88rem;margin-bottom:8px;">
+                            Merchant UPI ID: <strong style="font-family:monospace"><?= e($upiId) ?></strong>
+                            <button type="button" class="dp-btn dp-btn-soft dp-btn-sm" onclick="copyText(<?= json_encode($upiId) ?>, 'UPI ID copied!')" style="margin-left:6px;"><i class="fa-solid fa-copy"></i> Copy</button>
+                        </div>
+                        <input type="text" id="qrUtrInput" class="dp-input" placeholder="Enter Customer 12-digit UTR / Ref No." style="margin-bottom:10px;">
+                        <button type="button" class="dp-btn dp-btn-primary dp-btn-block" onclick="collectPayment('qr')">
+                            <i class="fa-solid fa-check-double"></i> Confirm QR Payment (<?= e(delivery_money($order['total'])) ?>)
+                        </button>
+                    <?php else: ?>
+                        <div style="font-size:.88rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px;">
+                            Merchant UPI / QR is not configured in Admin Payment Settings yet. Please collect Cash on Delivery instead.
+                        </div>
+                    <?php endif; ?>
                 </div>
 
                 <div id="payPaneUpi" style="display:none;padding:12px;border-radius:12px;background:var(--p-soft);border:1px solid #e2e8f0;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-                        <div>
-                            <small style="color:#64748b;display:block;">Shop UPI ID</small>
-                            <strong style="font-family:monospace;font-size:.98rem;"><?= e($upiId) ?></strong>
+                    <?php if ($upiId !== ''): ?>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                            <div>
+                                <small style="color:#64748b;display:block;">Shop UPI ID</small>
+                                <strong style="font-family:monospace;font-size:.98rem;"><?= e($upiId) ?></strong>
+                            </div>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="dp-btn dp-btn-soft dp-btn-sm" onclick="copyText(<?= json_encode($upiId) ?>, 'UPI ID copied!')"><i class="fa-solid fa-copy"></i> Copy UPI ID</button>
+                                <a href="<?= e($upiDeepLink) ?>" class="dp-btn dp-btn-primary dp-btn-sm"><i class="fa-solid fa-up-right-from-square"></i> Open UPI App</a>
+                            </div>
                         </div>
-                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            <button type="button" class="dp-btn dp-btn-soft dp-btn-sm" onclick="copyText(<?= json_encode($upiId) ?>, 'UPI ID copied!')"><i class="fa-solid fa-copy"></i> Copy UPI ID</button>
-                            <a href="<?= e($upiDeepLink) ?>" class="dp-btn dp-btn-primary dp-btn-sm"><i class="fa-solid fa-up-right-from-square"></i> Open UPI App</a>
+                        <input type="text" id="upiUtrInput" class="dp-input" placeholder="Enter UPI Transaction ID / UTR" style="margin-bottom:10px;">
+                        <button type="button" class="dp-btn dp-btn-primary dp-btn-block" onclick="collectPayment('upi')">
+                            <i class="fa-solid fa-circle-check"></i> Confirm UPI Payment Received
+                        </button>
+                    <?php else: ?>
+                        <div style="font-size:.88rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px;">
+                            Merchant UPI is not configured in Admin Payment Settings yet. Please collect Cash on Delivery instead.
                         </div>
-                    </div>
-                    <input type="text" id="upiUtrInput" class="dp-input" placeholder="Enter UPI Transaction ID / UTR" style="margin-bottom:10px;">
-                    <button type="button" class="dp-btn dp-btn-primary dp-btn-block" onclick="collectPayment('upi')">
-                        <i class="fa-solid fa-circle-check"></i> Confirm UPI Payment Received
-                    </button>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>

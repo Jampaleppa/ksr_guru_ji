@@ -47,13 +47,15 @@ if (!$order) {
 
 $oid = (int) $order['id'];
 $validToken = ($token !== '' && hash_equals(ksr_invoice_token($order), $token));
-$isDelivery = !empty($_SESSION['delivery_boy_id']) || !empty($_SESSION['delivery_id']);
-$sessionRole = strtolower((string) ($_SESSION['admin_role'] ?? $_SESSION['role'] ?? ''));
+$delivId = (int) ($_SESSION['delivery_boy_id'] ?? $_SESSION['delivery_id'] ?? 0);
+$isAssignedDelivery = $delivId > 0
+    && ((int) ($order['driver_id'] ?? 0) === $delivId || (int) ($order['delivery_boy_id'] ?? 0) === $delivId);
+$sessionRole = strtolower((string) ($_SESSION['admin_role'] ?? $_SESSION['user_role'] ?? $_SESSION['role'] ?? ''));
 $isAdmin = !empty($_SESSION['admin_logged_in']) || !empty($_SESSION['admin_auth_id']) || in_array($sessionRole, ['admin', 'super_admin'], true);
 $isOwner = !empty($_SESSION['user_id']) && (int) $_SESSION['user_id'] === (int) ($order['user_id'] ?? 0);
 $isGuestSession = in_array($oid, array_map('intval', (array) ($_SESSION['ksr_guest_orders'] ?? [])), true);
 
-if (!$validToken && !$isDelivery && !$isAdmin && !$isOwner && !$isGuestSession) {
+if (!$validToken && !$isAssignedDelivery && !$isAdmin && !$isOwner && !$isGuestSession) {
     http_response_code(403);
     exit('<!DOCTYPE html><html><body style="font-family:sans-serif;padding:2rem;"><h2>Access Denied</h2><p>Please open this invoice using the link sent by KSR GURU JI or sign in to view your order.</p></body></html>');
 }
@@ -84,7 +86,7 @@ try {
 } catch (Throwable $ignore) {
 }
 
-$upiCfg = function_exists('getUpiConfig') ? getUpiConfig($pdo) : ['upi_id' => 'jyampallepparathod-1@oksbi'];
+$upiCfg = function_exists('getUpiConfig') ? getUpiConfig($pdo) : ['upi_id' => ''];
 $payStatus = strtolower((string) ($payTx['status'] ?? $order['payment_status'] ?? $payRow['status'] ?? 'pending'));
 $isPaid = in_array($payStatus, ['paid', 'success', 'cod_collected'], true);
 $payMethod = strtoupper(str_replace('_', ' ', (string) ($order['payment_method'] ?? $payTx['method'] ?? 'COD')));
@@ -156,7 +158,7 @@ $waShareUrl = 'https://wa.me/' . $custPhoneDigits . '?text=' . rawurlencode($waS
 <body>
   <div class="toolbar">
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <?php if ($isDelivery): ?>
+      <?php if ($isAssignedDelivery): ?>
         <a href="/delivery/order.php?id=<?= $oid ?>" class="btn btn-ghost"><i class="fa-solid fa-arrow-left"></i> Back to Delivery Order</a>
       <?php else: ?>
         <a href="/track-order.php?ref=<?= urlencode((string)$order['order_number']) ?>" class="btn btn-ghost"><i class="fa-solid fa-location-dot"></i> Track Order</a>
@@ -175,7 +177,8 @@ $waShareUrl = 'https://wa.me/' . $custPhoneDigits . '?text=' . rawurlencode($waS
       <div class="brand">
         <h1><?= defined('SHOP_NAME') ? htmlspecialchars(SHOP_NAME) : 'KSR GURU JI' ?></h1>
         <p>Kustgi Road, Laxmi Nagar, Gajendragad - 582114</p>
-        <p>Support: +91 <?= defined('SHOP_PHONE') ? htmlspecialchars(SHOP_PHONE) : '8088584421' ?> | UPI: <?= htmlspecialchars((string)($upiCfg['upi_id'] ?? 'jyampallepparathod-1@oksbi')) ?></p>
+        <?php $invoiceUpi = trim((string)($upiCfg['upi_id'] ?? '')); ?>
+        <p>Support: +91 <?= defined('SHOP_PHONE') ? htmlspecialchars(SHOP_PHONE) : '8088584421' ?><?= $invoiceUpi !== '' ? (' | UPI: ' . htmlspecialchars($invoiceUpi)) : '' ?></p>
       </div>
       <div class="inv-meta">
         <div class="num"><?= htmlspecialchars($invoiceNo) ?></div>

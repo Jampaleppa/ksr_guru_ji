@@ -35,6 +35,7 @@ if (!function_exists('ksrPaymentStates')) {
             'cancelled',
             'expired',
             'refund_pending',
+            'partially_refunded',
             'refunded',
             'refund_failed',
             'cod_pending',
@@ -129,7 +130,9 @@ if (!function_exists('ksrPaymentStates')) {
 
             'success' => ['refund_pending'],
 
-            'refund_pending' => ['refunded', 'refund_failed'],
+            'refund_pending' => ['refunded', 'partially_refunded', 'refund_failed'],
+
+            'partially_refunded' => ['refund_pending'],
 
             'failed' => [],
 
@@ -139,7 +142,7 @@ if (!function_exists('ksrPaymentStates')) {
 
             'refunded' => [],
 
-            'refund_failed' => ['refund_pending', 'refunded'],
+            'refund_failed' => ['refund_pending', 'refunded', 'partially_refunded'],
 
             'cod_pending' => ['cod_collected', 'cancelled', 'failed'],
 
@@ -178,8 +181,9 @@ if (!function_exists('ksrPaymentStates')) {
             'upi_awaiting'             => 'upi_awaiting',
             'upi_pending_verification' => 'upi_awaiting',
             'bank_credit_imported'     => 'upi_awaiting',
-            'refund_pending'           => 'refund_pending',
-            'refunded'       => 'refunded',
+            'refund_pending'     => 'refund_pending',
+            'partially_refunded' => 'partially_refunded',
+            'refunded'           => 'refunded',
             'refund_failed'  => 'refund_failed',
             'cancelled'      => 'cancelled',
             'expired'        => 'expired',
@@ -473,8 +477,9 @@ if (!function_exists('ksrPaymentStates')) {
             'failed'         => 'Payment failed.',
             'cancelled'      => 'Payment was cancelled.',
             'expired'        => 'Payment session expired.',
-            'refund_pending' => 'Refund is being processed.',
-            'refunded'       => 'Payment has been refunded.',
+            'refund_pending'     => 'Refund is being processed.',
+            'partially_refunded' => 'Payment has been partially refunded.',
+            'refunded'           => 'Payment has been refunded.',
             'refund_failed'  => 'Refund could not be completed. Our team will contact you.',
             'cod_pending'    => 'Cash will be collected on delivery.',
             'cod_collected'  => 'Cash has been collected.',

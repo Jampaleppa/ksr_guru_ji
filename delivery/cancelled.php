@@ -83,7 +83,7 @@ function reAttempt(id) {
     if (!confirm('Re-attempt this delivery? Order will move back to Out for Delivery.')) return;
     fetch('../api/delivery_orders.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': (typeof dpCsrfToken === 'function' ? dpCsrfToken() : '') },
         body: JSON.stringify({ action: 'update_status', order_id: id, status: 'out_for_delivery' })
     })
     .then(r => r.json())

@@ -1,5 +1,8 @@
 <?php
 require_once 'helper.php';
+require_once 'helper.php';
+require_once dirname(__DIR__, 2) . '/payment-core/SecurityManager.php';
+\KsrPay\SecurityManager::requireAdminPage('../../admin/login.php');
 // Simulated Finance, Payments, Refunds & Reconciliation Center
 ?>
 <!DOCTYPE html>

@@ -6,9 +6,9 @@
 require_once __DIR__ . '/../logger.php';
 
 // --- Environment detection ---
-$env = getenv('APP_ENV') ?: 'development'; // 'production', 'development', 'staging'
+$env = getenv('APP_ENV') ?: (getenv('KSR_ENV') ?: 'production'); // 'production', 'development', 'staging'
 define('APP_ENV', $env);
-define('IS_DEVELOPMENT', $env === 'development');
+define('IS_DEVELOPMENT', strtolower((string)$env) === 'development');
 
 // --- Site URLs ---
 $protocol = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') ? 'https://' : 'http://';

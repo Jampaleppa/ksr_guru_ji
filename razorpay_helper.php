@@ -169,8 +169,8 @@ class RazorpayHelper {
         }
 
         if (empty(self::$webhookSecret)) {
-            // No secret configured: only tolerated outside production.
-            return !self::isProduction();
+            // Fail closed whenever webhook secret is absent, regardless of APP_ENV.
+            return false;
         }
 
         $expected = hash_hmac('sha256', (string)$rawBody, self::$webhookSecret);

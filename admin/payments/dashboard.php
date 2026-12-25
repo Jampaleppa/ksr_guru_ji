@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../payment-core/bootstrap.php';
 
 use KsrPay\AmountCalculator;
+use KsrPay\PaymentMethodEvaluator;
 use KsrPay\SecurityManager;
 
 SecurityManager::requireAdminPage();
@@ -11,6 +12,7 @@ SecurityManager::requireAdminPage();
 $calc = new AmountCalculator();
 $sec  = new SecurityManager();
 $csrf = $sec->generateCSRFToken();
+$eval = (new PaymentMethodEvaluator($pdo))->evaluateAll([]);
 
 // ── Stats ─────────────────────────────────────────────────────────────────────
 function qs(PDO $pdo, string $sql, array $p = []): mixed {
@@ -99,6 +101,19 @@ tr:hover{background:#f9f9f9}
     <a href="/admin/payments/cod.php"          style="color:#795548;border-color:#795548"><i class="fas fa-money-bill-wave"></i> COD</a>
     <a href="/admin/payments/support-cases.php" style="color:#e91e63;border-color:#e91e63"><i class="fas fa-headset"></i> Support Cases</a>
     <a href="/admin/payments/settings.php"     style="color:#555;border-color:#ccc"><i class="fas fa-cog"></i> Settings</a>
+  </div>
+
+  <!-- Live Payment Methods & Gateway Health -->
+  <div style="background:#fff;border-radius:10px;padding:1rem 1.2rem;box-shadow:0 2px 10px rgba(0,0,0,.07);margin-bottom:1.5rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.8rem">
+    <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+      <strong style="font-size:.9rem;color:#333"><i class="fas fa-heartbeat" style="color:<?= !empty($eval['health']['ok']) ? '#1a7f4b' : '#e53e3e' ?>"></i> Live Gateways:</strong>
+      <?php foreach ($eval['methods'] as $gm): ?>
+        <span class="badge" style="background:<?= $gm['available'] ? '#1a7f4b' : ($gm['is_enabled'] ? '#f9a825' : '#64748b') ?>">
+          <?= htmlspecialchars($gm['label'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($gm['gateway_mode'], ENT_QUOTES, 'UTF-8') ?> (<?= $gm['available'] ? 'OK' : htmlspecialchars($gm['reason_code'], ENT_QUOTES, 'UTF-8') ?>)
+        </span>
+      <?php endforeach; ?>
+    </div>
+    <a href="/admin/payments/settings.php" style="font-size:.84rem;font-weight:700;color:#1a7f4b;text-decoration:none"><i class="fas fa-sliders-h"></i> Configure Methods &amp; Rules →</a>
   </div>
 
   <!-- Stat cards -->

@@ -39,6 +39,7 @@
         $pdo->exec("CREATE TABLE IF NOT EXISTS product_submissions (
         id INT AUTO_INCREMENT PRIMARY KEY,
         different_product VARCHAR(255) DEFAULT NULL,
+        mobile_number VARCHAR(20) DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )");
         $pdo->exec("CREATE TABLE IF NOT EXISTS product_submission_items (
@@ -61,6 +62,7 @@
         id VARCHAR(36) PRIMARY KEY,
         user_id INT NULL,
         patient_name VARCHAR(255) NOT NULL,
+        mobile_number VARCHAR(20) DEFAULT NULL,
         age INT NOT NULL,
         gender VARCHAR(20) NOT NULL,
         shop_name VARCHAR(255) NOT NULL,
@@ -180,8 +182,8 @@
 
                 try {
                     $pdo->beginTransaction();
-                    $stmt = $pdo->prepare("INSERT INTO product_submissions (different_product) VALUES (?)");
-                    $stmt->execute([$different_product]);
+                    $stmt = $pdo->prepare("INSERT INTO product_submissions (different_product, mobile_number) VALUES (?, ?)");
+                    $stmt->execute([$different_product, trim($_POST['customer_mobile'] ?? '')]);
                     $submission_id = $pdo->lastInsertId();
                     $itemStmt = $pdo->prepare("INSERT INTO product_submission_items
                     (submission_id, product_name, category, quantity, unit, current_price, suggested_shop, brand, note, product_image)
@@ -240,6 +242,7 @@
                 if ($method === 'POST') {
                     $id = $_POST['id'] ?? null;
                     $patient_name = trim($_POST['patient_name'] ?? '');
+                    $mobile = trim($_POST['mobile'] ?? '');
                     $age = intval($_POST['age'] ?? 0);
                     $gender = $_POST['gender'] ?? '';
                     $shop_name = trim($_POST['shop_name'] ?? '');
@@ -254,18 +257,18 @@
                     $upi_id = trim($_POST['upi_id'] ?? '');
                     $prescription_image = $_POST['prescription_image'] ?? '';
                     $resolved = intval($_POST['resolved'] ?? 0);
-                    if (empty($patient_name) || $age < 1 || empty($gender) || empty($shop_name) || empty($suggestion)) {
+                    if (empty($patient_name) || empty($mobile) || $age < 1 || empty($gender) || empty($shop_name) || empty($suggestion)) {
                         echo json_encode(['success' => false, 'error' => 'Missing required fields']);
                         exit;
                     }
                     if ($id) {
-                        $stmt = $pdo->prepare("UPDATE suggestions_medical SET patient_name=?, age=?, gender=?, shop_name=?, symptoms=?, suggested_meds=?, diagnosis=?, date=?, doctor_name=?, suggestion=?, payment=?, payment_status=?, upi_id=?, prescription_image=?, resolved=? WHERE id=?");
-                        $stmt->execute([$patient_name, $age, $gender, $shop_name, $symptoms, $suggested_meds, $diagnosis, $date, $doctor_name, $suggestion, $payment, $payment_status, $upi_id, $prescription_image, $resolved, $id]);
+                        $stmt = $pdo->prepare("UPDATE suggestions_medical SET patient_name=?, mobile_number=?, age=?, gender=?, shop_name=?, symptoms=?, suggested_meds=?, diagnosis=?, date=?, doctor_name=?, suggestion=?, payment=?, payment_status=?, upi_id=?, prescription_image=?, resolved=? WHERE id=?");
+                        $stmt->execute([$patient_name, $mobile, $age, $gender, $shop_name, $symptoms, $suggested_meds, $diagnosis, $date, $doctor_name, $suggestion, $payment, $payment_status, $upi_id, $prescription_image, $resolved, $id]);
                         echo json_encode(['success' => true, 'id' => $id]);
                     } else {
                         $id = uniqid();
-                        $stmt = $pdo->prepare("INSERT INTO suggestions_medical (id, user_id, patient_name, age, gender, shop_name, symptoms, suggested_meds, diagnosis, date, doctor_name, suggestion, payment, payment_status, upi_id, prescription_image, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                        $stmt->execute([$id, $userId, $patient_name, $age, $gender, $shop_name, $symptoms, $suggested_meds, $diagnosis, $date, $doctor_name, $suggestion, $payment, $payment_status, $upi_id, $prescription_image, $resolved]);
+                        $stmt = $pdo->prepare("INSERT INTO suggestions_medical (id, user_id, patient_name, mobile_number, age, gender, shop_name, symptoms, suggested_meds, diagnosis, date, doctor_name, suggestion, payment, payment_status, upi_id, prescription_image, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                        $stmt->execute([$id, $userId, $patient_name, $mobile, $age, $gender, $shop_name, $symptoms, $suggested_meds, $diagnosis, $date, $doctor_name, $suggestion, $payment, $payment_status, $upi_id, $prescription_image, $resolved]);
                         echo json_encode(['success' => true, 'id' => $id]);
                     }
                     exit;
@@ -1669,6 +1672,11 @@
                                 <span id="prodUploadStatus" class="upload-status missing" style="display:none;"><i class="fas fa-exclamation-circle"></i> No image</span>
                             </div>
                         </div>
+                        <!-- Customer Mobile Number (required for order confirmation) -->
+                        <div class="form-group" style="margin-top:1rem;">
+                            <label>Customer Mobile Number <span class="req">*</span></label>
+                            <input type="tel" id="customer_mobile" placeholder="e.g. 9876543210" required pattern="[0-9]{10}">
+                        </div>
                         <!-- Action Buttons: Add Product & WhatsApp + Clear Current -->
                         <div class="btn-group">
                             <button type="button" class="btn-primary" id="addProductBtn"><i class="fab fa-whatsapp"></i> Add Product &amp; WhatsApp</button>
@@ -1727,6 +1735,8 @@
                 <div class="form-card">
                     <form id="medForm" novalidate>
                         <div class="form-group"><label>Patient Name <span class="req">*</span></label><input type="text" id="medPatient" placeholder="e.g. Ravi Kumar" required /></div>
+                        <!-- Customer Mobile Number (required for order confirmation) -->
+                        <div class="form-group"><label>Customer Mobile Number <span class="req">*</span></label><input type="tel" id="medMobile" placeholder="e.g. 9876543210" required pattern="[0-9]{10}" /></div>
                         <div class="row-2col">
                             <div class="form-group"><label>Age <span class="req">*</span></label><input type="number" id="medAge" placeholder="45" min="1" max="120" required /></div>
                             <div class="form-group"><label>Gender <span class="req">*</span></label><select id="medGender" required>
@@ -1995,6 +2005,28 @@
             return ['918762474406', '918088584421'];
         }
 
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        //  WHATSAPP CONFIRMATION (sent to store number after an order is saved)
+        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        function sendWhatsAppConfirmation(phone, customerName, type, items, locHint) {
+            const store = '918762474406';
+            let lines = [
+                'KSR GURU JI - Order Confirmation',
+                '',
+                '- Store WhatsApp: ' + phone,
+                '- Customer: ' + customerName,
+                '- Type: ' + type,
+                '- Items: ' + items,
+                '- Mobile: ' + phone,
+                '- Location: ' + (locHint || 'Shared via order'),
+                '',
+                'Please confirm this order and arrange delivery.',
+                '— Sent via KSR GURU JI',
+            ];
+            const text = encodeURIComponent(lines.join('\n'));
+            window.open(`https://wa.me/${store}?text=${text}`, '_blank');
+        }
+
         function openImageViewer(src) {
             const viewer = document.getElementById('imageViewer');
             const img = document.getElementById('viewerImg');
@@ -2047,6 +2079,7 @@
             const shopInp = document.getElementById('suggested_shop');
             const brandInp = document.getElementById('brand');
             const noteInp = document.getElementById('note');
+            const mobileInp = document.getElementById('customer_mobile');
             const imageInput = document.getElementById('product_image');
             const previewImg = document.getElementById('preview');
             const uploadStatus = document.getElementById('prodUploadStatus');
@@ -2184,6 +2217,12 @@
                     priceInp.focus();
                     return;
                 }
+                const mobile = mobileInp.value.trim();
+                if (!/^[0-9]{10}$/.test(mobile)) {
+                    showToast('Valid 10-digit mobile number required', true);
+                    mobileInp.focus();
+                    return;
+                }
 
                 const product = {
                     product_name: name,
@@ -2194,7 +2233,8 @@
                     suggested_shop: shop,
                     brand,
                     note,
-                    image
+                    image,
+                    mobile
                 };
 
                 if (editingIndex !== null) {
@@ -2333,6 +2373,10 @@
                             renderProducts();
                             hiddenJson.value = '';
                             document.getElementById('different_product').value = '';
+                            const custMobile = document.getElementById('customer_mobile') ? document.getElementById('customer_mobile').value.trim() : '';
+                            const custName = (document.getElementById('customer_name') ? document.getElementById('customer_name').value.trim() : '') || 'Customer';
+                            const items = products.map(p => p.product_name + ' (' + p.category + ')').join(', ') || (diff || 'Product suggestion');
+                            sendWhatsAppConfirmation(custMobile, custName, 'Product Order', items, custMobile);
                             showToast('Submitted successfully!', false);
                         } else {
                             msgDiv.style.display = 'block';
@@ -2362,6 +2406,7 @@
             let medPage = 1,
                 medPerPage = 8;
             const patient = document.getElementById('medPatient');
+            const mobile = document.getElementById('medMobile');
             const age = document.getElementById('medAge');
             const gender = document.getElementById('medGender');
             const shop = document.getElementById('medShop');
@@ -2702,8 +2747,15 @@
                     showToast('Prescription image is mandatory!', true);
                     return;
                 }
+                const mobileVal = mobile.value.trim();
+                if (!/^[0-9]{10}$/.test(mobileVal)) {
+                    showToast('Valid 10-digit mobile number required', true);
+                    mobile.focus();
+                    return;
+                }
                 const payload = {
                     patient_name: name,
+                    mobile: mobileVal,
                     age: ageVal,
                     gender: gen,
                     shop_name: shopVal,
@@ -2734,6 +2786,7 @@
                             id: result.id || payload.id
                         };
                         sendMedicalWhatsAppFromForm(msgData);
+                        sendWhatsAppConfirmation(mobileVal, name, 'Medical Order', meds.value.trim() || 'Medicine', mobileVal);
                     }
                 });
             }

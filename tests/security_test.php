@@ -128,6 +128,59 @@ foreach ($testRedirects as $url => $shouldPass) {
     assertCondition($isValid === $shouldPass, "Redirect validation for '{$url}' (expected: " . ($shouldPass ? 'valid' : 'rejected') . ")");
 }
 
+// -------------------------------------------------------------------
+// 6. Hardcoded Personal Banking & UPI Credential Scan
+// -------------------------------------------------------------------
+echo "\n6. Scanning Checkout & Payment Sources for Hardcoded Personal Bank/UPI Data...\n";
+$personalFinanceMarkers = [
+    '000000' . '33196470488',
+    'SBIN' . '0011275',
+    'jyampallepparathod' . '-1@oksbi',
+    '9590902742' . '@axl',
+    '9590902742' . '@ptyes',
+    '8088584421' . '@apl',
+    'mr.JAMPALEPPA',
+];
+$financeFilesToCheck = [
+    'payment-methods/upi/config.php',
+    'includes/db.php',
+    'checkout.php',
+    'delivery/api.php',
+    'delivery/order.php',
+    'invoice.php',
+    'categories/parcels.php',
+    'ai-enterprise/app/ChatEngine.php',
+    'WhatsApp/telehealth/checkout.php',
+    'WhatsApp/telehealth/payment.php',
+    'WhatsApp/telehealth/medicine/tablet.php',
+];
+foreach ($financeFilesToCheck as $relFile) {
+    $path = $baseDir . '/' . $relFile;
+    if (!file_exists($path)) continue;
+    $content = file_get_contents($path);
+    foreach ($personalFinanceMarkers as $marker) {
+        assertCondition(strpos($content, $marker) === false, "No hardcoded personal banking/UPI data in {$relFile} ({$marker})");
+    }
+}
+
+// -------------------------------------------------------------------
+// 7. PWA Service Worker Cache Exclusion Verification
+// -------------------------------------------------------------------
+echo "\n7. Checking Service Worker (sw.js) Excludes Sensitive & Dynamic Customer Routes...\n";
+$swContent = file_exists($baseDir . '/sw.js') ? file_get_contents($baseDir . '/sw.js') : '';
+$forbiddenPrecache = ['/cart.php', '/checkout.php', '/login.php', '/register.php', '/orders.php', '/track-order.php', '/wishlist.php'];
+foreach ($forbiddenPrecache as $route) {
+    assertCondition(strpos($swContent, "'{$route}'") === false, "sw.js does not precache sensitive route {$route}");
+}
+assertCondition(
+    strpos($swContent, 'DYNAMIC_CACHE') === false && strpos($swContent, 'ksr-dynamic-') === false,
+    "sw.js does not dynamically cache PHP/customer HTML responses"
+);
+assertCondition(
+    strpos($swContent, 'SENSITIVE_PATH_RE') !== false && strpos($swContent, 'PUBLIC_STATIC_EXT_RE') !== false,
+    "sw.js enforces explicit public static asset allowlist and sensitive path exclusion"
+);
+
 echo "\n========================================================\n";
 if ($failures === 0) {
     echo "ALL TESTS PASSED! Application security assertions verified.\n";

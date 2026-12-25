@@ -33,7 +33,7 @@ if ($paymentId !== '') {
   $stmt = $pdo->prepare(
     "SELECT pt.*, o.order_number FROM payment_transactions pt
          JOIN orders o ON o.id = pt.order_id
-         WHERE pt.payment_id = ? AND pt.status = 'success'
+         WHERE pt.payment_id = ? AND pt.status IN ('success', 'partially_refunded')
            AND (pt.user_id = ? OR o.user_id = ?) LIMIT 1"
   );
   $stmt->execute([$paymentId, $userId, $userId]);

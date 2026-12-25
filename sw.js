@@ -1,43 +1,42 @@
 // ============================================================
 // KSR GURU JI - Service Worker (PWA Offline Support)
-// Version: 3.0 - Full Mobile App Ready
+// Version: 4.0 - Strict Public Static Asset Caching Only
 // ============================================================
 
-const CACHE_NAME = 'ksr-guru-ji-v3';
-const STATIC_CACHE = 'ksr-static-v3';
-const DYNAMIC_CACHE = 'ksr-dynamic-v3';
+const CACHE_NAME = 'ksr-guru-ji-v4';
+const STATIC_CACHE = 'ksr-static-v4';
 
-// Core files to cache immediately on install
+// Cache public static assets ONLY — never cache account, checkout, cart, payment, order, or tracking routes
 const STATIC_FILES = [
-  '/',
-  '/index.php',
   '/index.css',
   '/manifest.json',
   '/favicon.ico',
   '/favicon.png',
   '/icon-192.png',
   '/icon-512.png',
-  '/cart.php',
-  '/checkout.php',
-  '/login.php',
-  '/register.php',
-  '/search.php',
-  '/about.php',
-  '/contact.php',
-  '/support.php',
-  '/pricing.php',
-  '/track-order.php',
-  '/orders.php',
-  '/wishlist.php',
   '/offline.php'
 ];
 
-// Install - cache static assets
+const PUBLIC_STATIC_EXT_RE = /\.(?:css|js|mjs|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|webmanifest)$/i;
+const SENSITIVE_PATH_RE = /^\/(?:admin|api|payment|payment-methods|delivery|invoice|WhatsApp|cart|checkout|login|register|logout|account|profile|orders|track-order|wishlist|search|ai-enterprise)(?:[\/.]|$)/i;
+
+function isSensitiveOrDynamicRequest(url) {
+  const path = url.pathname;
+  return (
+    SENSITIVE_PATH_RE.test(path) ||
+    path.endsWith('.php') ||
+    path === '/' ||
+    path.toLowerCase().includes('ajax') ||
+    path.toLowerCase().includes('razorpay')
+  );
+}
+
+// Install - cache public static assets
 self.addEventListener('install', (event) => {
-  console.log('[SW] Installing KSR Guru Ji Service Worker v3');
+  console.log('[SW] Installing KSR Guru Ji Service Worker v4');
   event.waitUntil(
     caches.open(STATIC_CACHE).then((cache) => {
-      console.log('[SW] Caching static files');
+      console.log('[SW] Caching public static files');
       return cache.addAll(STATIC_FILES.map(url => new Request(url, { credentials: 'same-origin' })))
         .catch(err => console.warn('[SW] Some static files failed to cache:', err));
     })
@@ -45,16 +44,16 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
-// Activate - clean old caches
+// Activate - purge all legacy and dynamic caches
 self.addEventListener('activate', (event) => {
-  console.log('[SW] Activating KSR Guru Ji Service Worker v3');
+  console.log('[SW] Activating KSR Guru Ji Service Worker v4');
   event.waitUntil(
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames
-          .filter(name => name !== STATIC_CACHE && name !== DYNAMIC_CACHE)
+          .filter(name => name !== STATIC_CACHE)
           .map(name => {
-            console.log('[SW] Deleting old cache:', name);
+            console.log('[SW] Deleting old/dynamic cache:', name);
             return caches.delete(name);
           })
       );
@@ -63,49 +62,47 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Fetch - Network first with cache fallback
+// Fetch - public static assets only; bypass & never cache dynamic/authenticated/customer routes
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Skip non-GET, cross-origin, admin, and API calls
-  if (
-    event.request.method !== 'GET' ||
-    !url.origin.includes(self.location.origin.split('//')[1]) ||
-    url.pathname.startsWith('/admin') ||
-    url.pathname.startsWith('/api') ||
-    url.pathname.includes('ajax') ||
-    url.pathname.includes('razorpay')
-  ) {
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) {
     return;
   }
 
-  // For PHP pages: Network first, then cache, then offline
-  if (url.pathname.endsWith('.php') || url.pathname === '/') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const cloned = response.clone();
-            caches.open(DYNAMIC_CACHE).then(cache => cache.put(event.request, cloned));
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches.match(event.request)
-            .then(cached => cached || caches.match('/offline.php'));
-        })
-    );
+  // Never store any PHP, navigation, account, checkout, cart, payment, order, or tracking response in SW cache
+  if (isSensitiveOrDynamicRequest(url) || event.request.mode === 'navigate') {
+    if (
+      event.request.mode === 'navigate' &&
+      !url.pathname.startsWith('/admin') &&
+      !url.pathname.startsWith('/api')
+    ) {
+      event.respondWith(
+        fetch(event.request).catch(() => caches.match('/offline.php'))
+      );
+    }
     return;
   }
 
-  // For static assets: Cache first, then network
+  // Allowlist: only cache explicit public static asset files without auth cookies or private/no-store headers
+  if (!PUBLIC_STATIC_EXT_RE.test(url.pathname) && url.pathname !== '/manifest.json') {
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
-        if (response && response.status === 200) {
+        const cacheControl = response ? (response.headers.get('Cache-Control') || '') : '';
+        if (
+          response &&
+          response.status === 200 &&
+          response.type === 'basic' &&
+          !response.headers.has('Set-Cookie') &&
+          !/\b(no-store|private)\b/i.test(cacheControl)
+        ) {
           const cloned = response.clone();
-          caches.open(DYNAMIC_CACHE).then(cache => cache.put(event.request, cloned));
+          caches.open(STATIC_CACHE).then(cache => cache.put(event.request, cloned));
         }
         return response;
       });

@@ -1,5 +1,11 @@
 <?php
 require_once 'helper.php';
+require_once dirname(__DIR__, 2) . '/payment-core/SecurityManager.php';
+
+if (session_status() === PHP_SESSION_NONE) { session_start(); }
+$thCsrfToken = \KsrPay\SecurityManager::generateCSRFToken();
+$thUserName  = trim((string)($_SESSION['user_name'] ?? ''));
+$thUserPhone = trim((string)($_SESSION['user_phone'] ?? ($_SESSION['user_mobile'] ?? '')));
 
 // Configurable Admin fees
 $platformFee = 15;
@@ -35,7 +41,7 @@ $issueDate = '05 Sep 2026';
 
         body { background: linear-gradient(135deg, #F1F5F9 0%, #E2E8F0 100%); font-family: 'Inter', sans-serif; min-height: 100vh; }
         .checkout-layout { max-width: 1200px; margin: 40px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 400px; gap: 32px; align-items: start; margin-bottom: 100px; position: relative; z-index: 10;}
-        
+
         .c-card { background: var(--glass-bg); backdrop-filter: blur(12px); border-radius: var(--radius-xl); border: 1px solid var(--glass-border); box-shadow: var(--shadow-glass); padding: 28px; margin-bottom: 24px; transition: 0.3s; }
         .c-card:hover { border-color: rgba(255,255,255,0.8); box-shadow: 0 16px 40px rgba(0,0,0,0.08); transform: translateY(-2px); }
         .c-title { font-size: 1.25rem; font-weight: 800; color: var(--clr-primary-dark); margin-bottom: 24px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(0,0,0,0.05); padding-bottom: 16px; }
@@ -53,7 +59,7 @@ $issueDate = '05 Sep 2026';
         .rx-banner { background: rgba(240, 253, 244, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(187, 247, 208, 0.7); padding: 24px; border-radius: var(--radius-xl); display: flex; justify-content: space-between; align-items: flex-start; }
         .rx-b-title { color: #166534; font-weight: 800; font-size: 1.15rem; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
         .rx-b-meta { font-size: 0.95rem; color: #166534; margin-bottom: 4px; font-weight: 500;}
-        
+
         .rx-ticks div { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.9rem; color: #15803D; margin-bottom: 8px; }
         .rx-ticks div.wait { color: #EA580C; }
 
@@ -66,10 +72,10 @@ $issueDate = '05 Sep 2026';
         .ci-name { font-weight: 800; color: var(--clr-text-primary); font-size: 1.1rem; }
         .ci-meta { font-size: 0.9rem; color: var(--clr-text-secondary); margin: 6px 0; font-weight: 500;}
         .ci-rx { font-size: 0.85rem; font-weight: 700; color: #DC2626; display: flex; align-items: center; gap: 6px; margin-bottom: 10px; background: #FEF2F2; padding: 4px 10px; border-radius: 12px; width: max-content;}
-        
+
         .ci-price-row { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
         .ci-price { font-size: 1.35rem; font-weight: 800; color: var(--clr-primary-dark); }
-        
+
         .qty-ctrl { display: flex; align-items: center; gap: 16px; background: rgba(255,255,255,0.8); border: 1px solid rgba(0,0,0,0.05); border-radius: 50px; padding: 6px 14px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.02); }
         .qty-ctrl button { border: none; background: transparent; font-weight: 800; color: var(--clr-primary); font-size: 1.1rem; cursor: pointer; transition: 0.2s;}
         .qty-ctrl button:hover { transform: scale(1.2); color: var(--clr-primary-dark); }
@@ -99,13 +105,13 @@ $issueDate = '05 Sep 2026';
         .input-box:focus { outline: none; border-color: var(--clr-primary); box-shadow: 0 0 0 4px rgba(37,99,235,0.1); background: white; }
         .check-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 0.95rem; font-weight: 600; color: var(--clr-text-primary);}
         .check-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--clr-primary); }
-        
+
         /* Summary Sidebar */
         .summary-card { background: var(--glass-bg); backdrop-filter: blur(24px); padding: 32px; border-radius: var(--radius-xl); border: 1px solid rgba(255,255,255,0.8); position: sticky; top: 32px; box-shadow: 0 24px 64px rgba(0,0,0,0.1); }
         .sum-row { display: flex; justify-content: space-between; font-weight: 600; color: var(--clr-text-secondary); margin-bottom: 16px; font-size: 1.05rem; }
         .sum-divider { border-top: 1px dashed rgba(0,0,0,0.1); margin: 24px 0; }
         .sum-total { font-size: 1.6rem; font-weight: 900; color: var(--clr-primary-dark); display: flex; justify-content: space-between; align-items: center; }
-        
+
         .btn-place-order { background: var(--gradient-primary); color: white; border: none; padding: 20px; width: 100%; border-radius: 50px; font-weight: 900; font-size: 1.2rem; cursor: pointer; transition: 0.3s; margin-top: 32px; box-shadow: 0 8px 24px rgba(37,99,235,0.4); text-transform: uppercase; letter-spacing: 0.5px;}
         .btn-place-order:hover { transform: translateY(-4px); box-shadow: 0 12px 32px rgba(37,99,235,0.5); }
 
@@ -114,18 +120,18 @@ $issueDate = '05 Sep 2026';
         .modal-overlay.active { opacity: 1; pointer-events: all; }
         .modal-card { background: rgba(255,255,255,0.95); backdrop-filter: blur(24px); width: 100%; max-width: 500px; border-radius: var(--radius-xl); padding: 48px 40px; text-align: center; box-shadow: 0 24px 64px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.6); transform: scale(0.95) translateY(20px); transition: 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
         .modal-overlay.active .modal-card { transform: scale(1) translateY(0); }
-        
+
         .spin-stage, .success-stage { display: none; }
         .spin-stage.active, .success-stage.active { display: block; }
-        
+
         .loader-ring { width: 70px; height: 70px; border: 8px solid rgba(37,99,235,0.1); border-top-color: var(--clr-primary); border-radius: 50%; animation: spin 1s infinite cubic-bezier(0.68, -0.55, 0.265, 1.55); margin: 0 auto 32px auto; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        
+
         .success-icon { width: 80px; height: 80px; background: linear-gradient(135deg, #22C55E, #16A34A); color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 2.5rem; margin: 0 auto 32px auto; box-shadow: 0 8px 24px rgba(22, 163, 74, 0.3); }
-        
+
         .pl-list { text-align: left; background: rgba(248, 250, 252, 0.7); border: 1px solid rgba(0,0,0,0.05); padding: 24px; border-radius: var(--radius-xl); margin-top: 32px; box-shadow: inset 0 2px 10px rgba(0,0,0,0.02); }
         .pl-item { display: flex; align-items: center; gap: 12px; font-weight: 700; margin-bottom: 12px; font-size: 1rem; }
-        
+
         /* Navigation Override */
         .navbar-links { display: flex; gap: 24px; }
         .navbar-links a { color: var(--clr-text-secondary); font-weight: 700; text-decoration: none; transition: 0.2s; }
@@ -253,7 +259,7 @@ $issueDate = '05 Sep 2026';
 </div>
 
 <div class="checkout-layout">
-    
+
     <!-- LEFT PANE: Checkout Flow -->
     <div>
         <!-- 3. Prescription Linkage Banner -->
@@ -333,7 +339,7 @@ $issueDate = '05 Sep 2026';
         <!-- 6. Delivery Address -->
         <div class="c-card">
             <div class="c-title"><i class="fas fa-map-marker-alt"></i> Delivery Address</div>
-            
+
             <div class="select-box active">
                 <div class="sb-title">● Home <span style="font-size:0.85rem; color:#16A34A; margin-left:auto;">✓ Selected</span></div>
                 <div class="sb-meta" style="margin-left: 20px;">
@@ -349,7 +355,7 @@ $issueDate = '05 Sep 2026';
         <!-- 7. Delivery Instructions & Settings -->
         <div class="c-card">
             <div class="c-title"><i class="fas fa-truck"></i> Delivery Settings</div>
-            
+
             <div style="font-weight:700; margin-bottom:12px;">Delivery Speed</div>
             <div class="select-box active">
                 <div class="sb-title">● Standard Delivery</div>
@@ -370,7 +376,7 @@ $issueDate = '05 Sep 2026';
         <!-- 10. Payment Method -->
         <div class="c-card">
             <div class="c-title"><i class="fas fa-wallet"></i> Payment Method</div>
-            
+
             <!-- UPI OPTION -->
             <div class="select-box active" id="sb-upi" onclick="choosePayment('upi')">
                 <div class="sb-title">
@@ -386,31 +392,47 @@ $issueDate = '05 Sep 2026';
             </div>
 
             <!-- UPI DETAILS & QR CODE -->
+            <?php
+            require_once __DIR__ . '/../../payment-methods/upi/config.php';
+            $thPdo = getAssistDB();
+            $thUpiCfg = getUpiConfig($thPdo);
+            $thUpiAccounts = getCheckoutUpiAccounts($thPdo);
+            $thPrimaryUpi = (string)($thUpiCfg['upi_id'] ?? '');
+            $thMerchantName = (string)($thUpiCfg['merchant_name'] ?? 'KSR GURU JI');
+            $thQrImg = trim((string)($thUpiCfg['qr_image_path'] ?? ''));
+            $thPayUri = ($thPrimaryUpi !== '') ? ksrBuildUpiPayUri($thPrimaryUpi, $thMerchantName, $total, 'Pharmacy Order Payment', 'KSR' . substr((string)time(), -7), '5912') : '';
+            $thPayQuery = ($thPayUri !== '') ? substr($thPayUri, strlen('upi://pay?')) : '';
+            ?>
             <div id="checkout-upi-box" style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:18px; margin-bottom:16px;">
+                <?php if ($thPrimaryUpi !== '' && $thPayQuery !== ''): ?>
                 <div style="text-align:center; margin-bottom:16px;">
                     <div style="font-weight:800; color:#0F172A; font-size:1rem; margin-bottom:4px;">Scan & Pay ₹<?php echo number_format($total, 2); ?></div>
                     <div style="font-size:0.85rem; color:#64748B; margin-bottom:10px;">Use Google Pay, PhonePe, Paytm or any UPI App</div>
                     <div style="display:inline-block; padding:8px; background:white; border-radius:14px; border:1px solid #CBD5E1; box-shadow:0 4px 14px rgba(0,0,0,0.06);">
-                        <img src="QR.png" alt="Scan UPI QR Code" style="width:180px; height:180px; object-fit:contain; display:block; border-radius:8px;" onerror="this.src='/images/ksr_upi_qr.png';">
+                        <?php if ($thQrImg !== '' && is_file(__DIR__ . '/../../' . ltrim($thQrImg, '/'))): ?>
+                            <img src="<?php echo htmlspecialchars('/' . ltrim($thQrImg, '/'), ENT_QUOTES, 'UTF-8'); ?>" alt="Scan UPI QR Code" style="width:180px; height:180px; object-fit:contain; display:block; border-radius:8px;">
+                        <?php else: ?>
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=<?php echo rawurlencode($thPayUri); ?>" alt="Scan UPI QR Code" style="width:180px; height:180px; object-fit:contain; display:block; border-radius:8px;">
+                        <?php endif; ?>
                     </div>
 
                     <!-- 1-Click UPI Mobile Buttons -->
                     <div style="margin-top:14px;">
                         <div style="font-size:0.8rem; font-weight:700; color:#475569; margin-bottom:6px;">Tap any app to pay directly:</div>
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:6px; max-width:380px; margin:0 auto;">
-                            <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?php echo $total; ?>&cu=INR&tn=Pharmacy%20Order%20Payment&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=5912#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end" id="gpay-intent-link" 
+                            <a href="intent://pay?<?php echo htmlspecialchars($thPayQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end" id="gpay-intent-link"
                                style="display:flex; align-items:center; justify-content:center; gap:5px; background:#4285F4; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                                 <i class="fab fa-google-pay"></i> GPay
                             </a>
-                            <a href="intent://pay?pa=9590902742@axl&pn=KSR%20GURU%20JI&am=<?php echo $total; ?>&cu=INR&tn=Pharmacy%20Order%20Payment&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=5912#Intent;scheme=upi;package=com.phonepe.app;end" id="phonepe-intent-link" 
+                            <a href="intent://pay?<?php echo htmlspecialchars($thPayQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=com.phonepe.app;end" id="phonepe-intent-link"
                                style="display:flex; align-items:center; justify-content:center; gap:5px; background:#5F259F; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                                 <i class="fas fa-mobile-alt"></i> PhonePe
                             </a>
-                            <a href="intent://pay?pa=9590902742@ptyes&pn=KSR%20GURU%20JI&am=<?php echo $total; ?>&cu=INR&tn=Pharmacy%20Order%20Payment&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=5912#Intent;scheme=upi;package=net.one97.paytm;end" id="paytm-intent-link" 
+                            <a href="intent://pay?<?php echo htmlspecialchars($thPayQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=net.one97.paytm;end" id="paytm-intent-link"
                                style="display:flex; align-items:center; justify-content:center; gap:5px; background:#00BAF2; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                                 <i class="fas fa-wallet"></i> Paytm
                             </a>
-                            <a href="intent://pay?pa=8088584421@apl&pn=KSR%20GURU%20JI&am=<?php echo $total; ?>&cu=INR&tn=Pharmacy%20Order%20Payment&tr=KSR<?php echo substr((string)time(),-7); ?>&mc=5912#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end" id="amazon-intent-link" 
+                            <a href="intent://pay?<?php echo htmlspecialchars($thPayQuery, ENT_QUOTES, 'UTF-8'); ?>#Intent;scheme=upi;package=in.amazon.mShop.android.shopping;end" id="amazon-intent-link"
                                style="display:flex; align-items:center; justify-content:center; gap:5px; background:#FF9900; color:white; padding:8px 10px; border-radius:8px; font-weight:700; font-size:0.78rem; text-decoration:none;">
                                 <i class="fab fa-amazon"></i> Amazon
                             </a>
@@ -418,51 +440,23 @@ $issueDate = '05 Sep 2026';
                     </div>
                 </div>
 
-                <!-- Bank Limit Advisory Note -->
-                <div style="margin:12px 0; background:#FFF7ED; border:1px solid #FED7AA; border-radius:8px; padding:10px 12px; font-size:0.78rem; color:#92400E; line-height:1.45;">
-                    <strong><i class="fas fa-exclamation-triangle"></i> ICICI / SBI Bank Limit Error?</strong><br>
-                    If Google Pay shows <em>&quot;Exceeded bank limit&quot;</em>, ICICI/SBI blocks cross-bank transfers.
-                    <div style="margin-top:4px; font-weight:600;">
-                        &#x2705; Use <strong>PhonePe</strong> (Axis VPA &mdash; ICICI-safe) &nbsp;|&nbsp;
-                        &#x2705; Use <strong>Paytm</strong> or <strong>Amazon Pay</strong> &nbsp;|&nbsp;
-                        &#x2705; Or choose <strong>Cash on Delivery</strong>
-                    </div>
-                </div>
-
-                <div style="font-size:0.8rem; font-weight:800; color:#64748B; text-transform:uppercase; margin-bottom:8px; letter-spacing:0.5px;">Registered UPI IDs:</div>
-                
-                <!-- UPI ID 1: SBI -->
+                <div style="font-size:0.8rem; font-weight:800; color:#64748B; text-transform:uppercase; margin-bottom:8px; letter-spacing:0.5px;">Registered Merchant UPI IDs:</div>
+                <?php foreach ($thUpiAccounts as $thAcc): ?>
                 <div style="background:white; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
                     <div>
-                        <span style="font-size:0.75rem; color:#64748B; display:block; font-weight:600;">Primary SBI UPI</span>
-                        <strong style="font-family:monospace; font-size:0.95rem; color:#0F172A;">jyampallepparathod-1@oksbi</strong>
+                        <span style="font-size:0.75rem; color:#64748B; display:block; font-weight:600;"><?php echo htmlspecialchars((string)$thAcc['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                        <strong style="font-family:monospace; font-size:0.95rem; color:#0F172A;"><?php echo htmlspecialchars((string)$thAcc['id'], ENT_QUOTES, 'UTF-8'); ?></strong>
                     </div>
-                    <button type="button" onclick="copyUPI('jyampallepparathod-1@oksbi', this)" style="border:none; background:#F1F5F9; color:#0F172A; padding:6px 14px; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">
+                    <button type="button" onclick="copyUPI(<?php echo htmlspecialchars(json_encode((string)$thAcc['id']), ENT_QUOTES, 'UTF-8'); ?>, this)" style="border:none; background:#F1F5F9; color:#0F172A; padding:6px 14px; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">
                         <i class="fas fa-copy"></i> Copy
                     </button>
                 </div>
-
-                <!-- UPI ID 2: PhonePe -->
-                <div style="background:white; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-                    <div>
-                        <span style="font-size:0.75rem; color:#64748B; display:block; font-weight:600;">PhonePe / Axis UPI</span>
-                        <strong style="font-family:monospace; font-size:0.95rem; color:#0F172A;">9590902742@axl</strong>
-                    </div>
-                    <button type="button" onclick="copyUPI('9590902742@axl', this)" style="border:none; background:#F1F5F9; color:#0F172A; padding:6px 14px; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">
-                        <i class="fas fa-copy"></i> Copy
-                    </button>
+                <?php endforeach; ?>
+                <?php else: ?>
+                <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:12px; font-size:0.85rem; color:#92400E; margin-bottom:12px;">
+                    Merchant UPI collection account is not configured yet. Please use <strong>Cash on Delivery</strong> or contact support.
                 </div>
-
-                <!-- UPI ID 3: Amazon Pay -->
-                <div style="background:white; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-                    <div>
-                        <span style="font-size:0.75rem; color:#64748B; display:block; font-weight:600;">Owner UPI (Amazon Pay)</span>
-                        <strong style="font-family:monospace; font-size:0.95rem; color:#0F172A;">8088584421@apl</strong>
-                    </div>
-                    <button type="button" onclick="copyUPI('8088584421@apl', this)" style="border:none; background:#F1F5F9; color:#0F172A; padding:6px 14px; border-radius:6px; font-weight:700; font-size:0.85rem; cursor:pointer;">
-                        <i class="fas fa-copy"></i> Copy
-                    </button>
-                </div>
+                <?php endif; ?>
 
                 <label style="font-size:0.8rem; font-weight:700; color:#64748B; display:block; margin-bottom:4px;">UPI Reference / UTR No. (Optional):</label>
                 <input type="text" id="chk-upi-ref" class="input-box" placeholder="12-digit UTR or sender UPI mobile number" style="margin-bottom:0; font-size:0.9rem; padding:10px 12px;">
@@ -484,7 +478,7 @@ $issueDate = '05 Sep 2026';
     <div>
         <div class="summary-card">
             <h2 style="font-size:1.25rem; font-weight:800; color:var(--clr-primary-dark); margin-bottom:24px; border-bottom:1px solid var(--clr-border); padding-bottom:12px;">ORDER SUMMARY</h2>
-            
+
             <div class="sum-row">
                 <span id="sum-item-label">Medicines (0)</span>
                 <span id="sum-subtotal">₹0.00</span>
@@ -527,7 +521,7 @@ $issueDate = '05 Sep 2026';
             </div>
 
             <div style="text-align:center; margin-top:16px; font-weight:600; color:#166534; font-size:0.9rem;"><i class="fas fa-lock"></i> Secure Checkout</div>
-            
+
             <button class="btn-place-order" id="place-order-btn" onclick="triggerCheckout()">🛒 PLACE ORDER &mdash; ₹0.00</button>
 
         </div>
@@ -538,13 +532,13 @@ $issueDate = '05 Sep 2026';
 <!-- 14. & 15. Checkout Overlays -->
 <div class="modal-overlay" id="checkout-modal">
     <div class="modal-card">
-        
+
         <!-- Processing State (14) -->
         <div class="spin-stage active" id="mc-processing">
             <div class="loader-ring"></div>
             <h2 style="font-size:1.5rem; font-weight:800; color:var(--clr-primary-dark); margin-bottom:8px;">⏳ Processing Payment</h2>
             <div style="color:var(--clr-text-secondary);">Confirming your secure order...</div>
-            
+
             <div class="pl-list">
                 <div class="pl-item" style="color:#16A34A;"><i class="fas fa-check-circle"></i> Cart Validated</div>
                 <div class="pl-item" style="color:#16A34A;"><i class="fas fa-check-circle"></i> Address Confirmed</div>
@@ -558,7 +552,7 @@ $issueDate = '05 Sep 2026';
             <h2 style="font-size:1.5rem; font-weight:800; color:#16A34A; margin-bottom:8px;">Order Placed Successfully</h2>
             <div style="font-family:monospace; font-size:1.1rem; color:var(--clr-primary-dark); font-weight:700; margin-bottom:8px;">Order ID: MED-260905-1024</div>
             <div style="font-weight:600; color:var(--clr-text-secondary);">Estimated Delivery: 2-3 Days</div>
-            
+
             <div class="pl-list" style="border-color:#BBF7D0; background:#F0FDF4;">
                 <div class="pl-item" style="color:#166534;"><i class="fas fa-check"></i> Payment Successful (UPI)</div>
                 <div class="pl-item" style="color:#166534;"><i class="fas fa-check"></i> Order Created</div>
@@ -728,11 +722,17 @@ $issueDate = '05 Sep 2026';
         }
 
         try {
+            const itemsPayload = Object.values(JSON.parse(localStorage.getItem(CART_KEY) || '{}')).map(it => ({
+                id: parseInt(it.id, 10),
+                qty: parseInt(it.qty, 10) || 1
+            })).filter(it => it.id > 0 && it.qty > 0);
+
             const formData = new FormData();
+            formData.append('csrf_token', <?= json_encode($thCsrfToken) ?>);
+            formData.append('items', JSON.stringify(itemsPayload));
             formData.append('payment_method', currentPaymentMethod === 'cod' ? 'Cash and Delivery' : 'UPI');
-            formData.append('total', liveCartTotal.toFixed(2));
-            formData.append('name', 'Jampaleppa Rathod');
-            formData.append('phone', '8088584421');
+            formData.append('name', <?= json_encode($thUserName) ?>);
+            formData.append('phone', <?= json_encode($thUserPhone) ?>);
             formData.append('address', '#42 Healthcare Layout, Main Road, Gajendragad, Karnataka - 582114');
             const refVal = document.getElementById('chk-upi-ref')
                 ? document.getElementById('chk-upi-ref').value.trim() : '';
@@ -742,6 +742,7 @@ $issueDate = '05 Sep 2026';
             const data = await res.json();
 
             if (data.success) {
+                const confirmedTotal = typeof data.total === 'number' ? data.total : liveCartTotal;
                 // Clear the cart after successful order
                 localStorage.removeItem(CART_KEY);
                 setTimeout(() => {
@@ -755,8 +756,8 @@ $issueDate = '05 Sep 2026';
                     const payItem = successModal.querySelector('.pl-list .pl-item');
                     if (payItem) {
                         payItem.innerHTML = currentPaymentMethod === 'cod'
-                            ? '<i class="fas fa-money-bill-wave"></i> Payment: Cash and Delivery (₹' + liveCartTotal.toFixed(2) + ')'
-                            : '<i class="fas fa-check"></i> Payment Successful (UPI)';
+                            ? '<i class="fas fa-money-bill-wave"></i> Payment: Cash and Delivery (₹' + confirmedTotal.toFixed(2) + ')'
+                            : '<i class="fas fa-hourglass-half"></i> UPI Reference Submitted (Pending Verification)';
                     }
                 }, 1200);
             } else {

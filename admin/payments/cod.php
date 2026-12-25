@@ -3,8 +3,10 @@ declare(strict_types=1);
 // admin/payments/cod.php — COD collections & handover management
 
 require_once __DIR__ . '/../../payment-core/bootstrap.php';
+require_once __DIR__ . '/../inc/payment_settings_helper.php';
 
 use KsrPay\AmountCalculator;
+use KsrPay\PaymentMethodEvaluator;
 use KsrPay\SecurityManager;
 use KsrPay\CodManager;
 
@@ -54,11 +56,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $msg = 'Error: ' . $e->getMessage(); $msgType = 'error';
             }
         }
+    } elseif ($_POST['action'] === 'save_cod_rules') {
+        $res = ksrAdminSaveMethodConditions($pdo, 'cod', $adminId, $_POST);
+        if (empty($res['ok'])) {
+            $msg     = $res['error'] ?? 'Could not save COD rules.';
+            $msgType = 'error';
+        } else {
+            $allowedRes = ksrAdminNormalizePincodes((string)($_POST['allowed_pincodes'] ?? ''));
+            $blockedRes = ksrAdminNormalizePincodes((string)($_POST['blocked_pincodes'] ?? ''));
+            if (!$allowedRes['ok']) {
+                $msg     = 'Invalid allowed pincodes: ' . implode(', ', $allowedRes['invalid']);
+                $msgType = 'error';
+            } elseif (!$blockedRes['ok']) {
+                $msg     = 'Invalid blocked pincodes: ' . implode(', ', $blockedRes['invalid']);
+                $msgType = 'error';
+            } else {
+                ksrAdminUpsertGatewaySetting($pdo, 'cod', 'allowed_pincodes', $allowedRes['value'], $adminId);
+                ksrAdminUpsertGatewaySetting($pdo, 'cod', 'blocked_pincodes', $blockedRes['value'], $adminId);
+                ksrAdminDeleteGlobalSetting($pdo, 'cod_allowed_pincodes');
+                ksrAdminDeleteGlobalSetting($pdo, 'cod_blocked_pincodes');
+                $msg     = 'COD rules updated and live immediately.';
+                $msgType = 'ok';
+            }
+        }
     }
 }
 
+// ── Live COD Rules State ─────────────────────────────────────────────────────
+$codEval        = (new PaymentMethodEvaluator($pdo))->evaluateOne('cod', []);
+$codGwData      = ksrAdminLoadGatewaySettings($pdo);
+$codGw          = $codGwData['settings']['cod'] ?? [];
+$codGlobal      = ksrAdminLoadGlobalSettings($pdo);
+$codGuestOk     = ($codGw['guest_allowed'] ?? ($codGlobal['cod_guest_allowed'] ?? '1')) !== '0';
+$codMaintOn     = ($codGw['maintenance_mode'] ?? ($codGlobal['cod_maintenance_mode'] ?? '0')) === '1';
+$codMaintMsg    = $codGw['maintenance_message'] ?? ($codGlobal['cod_maintenance_message'] ?? '');
+$codCutStart    = $codGw['cutoff_start'] ?? ($codGlobal['cod_cutoff_start'] ?? '');
+$codCutEnd      = $codGw['cutoff_end'] ?? ($codGlobal['cod_cutoff_end'] ?? '');
+$codAllowedPins = $codGw['allowed_pincodes'] ?? ($codGlobal['cod_allowed_pincodes'] ?? '');
+$codBlockedPins = $codGw['blocked_pincodes'] ?? ($codGlobal['cod_blocked_pincodes'] ?? '');
+
 // ── Filters ──────────────────────────────────────────────────────────────────
-$tab    = in_array($_GET['tab'] ?? '', ['pending', 'collected', 'handover'], true) ? $_GET['tab'] : 'pending';
+$tab    = in_array($_GET['tab'] ?? '', ['pending', 'collected', 'handover', 'rules'], true) ? $_GET['tab'] : 'pending';
 $page   = max(1, (int)($_GET['page'] ?? 1));
 $limit  = 25;
 $offset = ($page - 1) * $limit;
@@ -217,6 +255,18 @@ th{background:#f5f5f5;font-weight:600;color:#555}
 
   <h1><i class="fas fa-money-bill-wave"></i> COD Management</h1>
 
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.8rem;padding:.9rem 1.2rem;margin-bottom:1rem;border-left:4px solid <?= $codEval['available'] ? '#1a7f4b' : '#e53e3e' ?>">
+    <div>
+      <strong>COD Checkout Status:</strong>
+      <span class="badge <?= $codEval['available'] ? 'badge-ok' : 'badge-err' ?>"><?= $codEval['available'] ? 'Available' : 'Restricted / Off' ?></span>
+      <span style="font-size:.86rem;color:#555;margin-left:.5rem"><?= htmlspecialchars($codEval['condition_message'], ENT_QUOTES, 'UTF-8') ?></span>
+    </div>
+    <div style="display:flex;gap:.5rem">
+      <a href="?tab=rules" class="btn" style="text-decoration:none"><i class="fas fa-sliders-h"></i> Configure COD Rules</a>
+      <a href="/admin/payments/settings.php" style="padding:.45rem .9rem;border:1px solid #ddd;border-radius:6px;text-decoration:none;font-size:.85rem;color:#333;font-weight:600">All Payment Settings</a>
+    </div>
+  </div>
+
   <?php if ($msg): ?>
     <div class="msg-<?= $msgType ?>"><?= htmlspecialchars($msg) ?></div>
   <?php endif; ?>
@@ -273,13 +323,100 @@ th{background:#f5f5f5;font-weight:600;color:#555}
   <?php endif; ?>
 
   <div class="tabs">
-    <?php foreach (['pending' => 'Pending Delivery', 'collected' => 'Collections', 'handover' => 'Handovers'] as $t => $lbl): ?>
+    <?php foreach (['pending' => 'Pending Delivery', 'collected' => 'Collections', 'handover' => 'Handovers', 'rules' => 'COD Rules & Eligibility'] as $t => $lbl): ?>
       <a class="<?= $tab === $t ? 'active' : '' ?>"
          href="?tab=<?= $t ?><?= $from ? '&from=' . urlencode($from) : '' ?><?= $to ? '&to=' . urlencode($to) : '' ?>">
         <?= $lbl ?>
       </a>
     <?php endforeach; ?>
   </div>
+
+  <?php if ($tab === 'rules'): ?>
+  <div class="card">
+    <h3 style="margin-top:0;font-size:1.05rem;color:#1a7f4b"><i class="fas fa-sliders-h"></i> Cash on Delivery Rules &amp; Pincode Restrictions</h3>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="action" value="save_cod_rules">
+      <div class="form-row" style="margin-bottom:1rem">
+        <label><input type="checkbox" name="is_enabled" value="1" <?= $codEval['is_enabled'] ? 'checked' : '' ?>> Enable COD</label>
+        <label><input type="checkbox" name="guest_allowed" value="1" <?= $codGuestOk ? 'checked' : '' ?>> Allow Guest COD</label>
+        <label><input type="checkbox" name="maintenance_mode" value="1" <?= $codMaintOn ? 'checked' : '' ?>> COD Maintenance Mode</label>
+      </div>
+      <div class="form-row" style="margin-bottom:1rem">
+        <div>
+          <label>Min Order Amount (₹)</label>
+          <input type="number" step="0.01" min="0" name="min_amount_inr" value="<?= htmlspecialchars(number_format((float)($codEval['min_amount'] ?? 1), 2, '.', ''), ENT_QUOTES, 'UTF-8') ?>">
+        </div>
+        <div>
+          <label>Max Order Amount (₹, 0 = no limit)</label>
+          <input type="number" step="0.01" min="0" name="max_amount_inr" value="<?= htmlspecialchars($codEval['max_amount'] !== null ? number_format((float)$codEval['max_amount'], 2, '.', '') : '2000.00', ENT_QUOTES, 'UTF-8') ?>">
+        </div>
+        <div>
+          <label>Cutoff Start (HH:MM)</label>
+          <input type="text" name="cutoff_start" value="<?= htmlspecialchars($codCutStart, ENT_QUOTES, 'UTF-8') ?>" placeholder="e.g. 22:00">
+        </div>
+        <div>
+          <label>Cutoff End (HH:MM)</label>
+          <input type="text" name="cutoff_end" value="<?= htmlspecialchars($codCutEnd, ENT_QUOTES, 'UTF-8') ?>" placeholder="e.g. 06:00">
+        </div>
+      </div>
+      <div class="form-row" style="margin-bottom:1rem">
+        <div style="flex:1;min-width:220px">
+          <label>Allowed Pincodes (comma-separated, blank = all)</label>
+          <input type="text" name="allowed_pincodes" style="width:100%" value="<?= htmlspecialchars($codAllowedPins, ENT_QUOTES, 'UTF-8') ?>" placeholder="e.g. 560001, 560002">
+        </div>
+        <div style="flex:1;min-width:220px">
+          <label>Blocked Pincodes (comma-separated)</label>
+          <input type="text" name="blocked_pincodes" style="width:100%" value="<?= htmlspecialchars($codBlockedPins, ENT_QUOTES, 'UTF-8') ?>" placeholder="e.g. 110001, 400001">
+        </div>
+      </div>
+      <div class="form-row" style="margin-bottom:1rem">
+        <div style="flex:1;min-width:260px">
+          <label>Maintenance / Restriction Message</label>
+          <input type="text" name="maintenance_message" style="width:100%" value="<?= htmlspecialchars($codMaintMsg, ENT_QUOTES, 'UTF-8') ?>" placeholder="Shown when COD is in maintenance mode">
+        </div>
+        <div>
+          <button type="submit" class="btn"><i class="fas fa-save"></i> Save COD Rules</button>
+        </div>
+      </div>
+    </form>
+
+    <hr style="border:none;border-top:1px solid #eee;margin:1.2rem 0">
+    <h4 style="margin:0 0 .7rem;font-size:.95rem;color:#333"><i class="fas fa-vial"></i> Live COD Eligibility Tester</h4>
+    <div class="form-row">
+      <div>
+        <label>Amount (₹)</label>
+        <input type="number" id="codTestAmt" value="500" min="0" step="1">
+      </div>
+      <div>
+        <label>Pincode</label>
+        <input type="text" id="codTestPin" value="560001" maxlength="10">
+      </div>
+      <div>
+        <label>Service Type</label>
+        <select id="codTestSvc">
+          <option value="grocery">Grocery</option>
+          <option value="doctor_consultation">Doctor Consultation</option>
+          <option value="telehealth">Telehealth</option>
+        </select>
+      </div>
+      <div>
+        <label>Shipping State</label>
+        <select id="codTestShip">
+          <option value="standard">Standard</option>
+          <option value="digital">Digital</option>
+          <option value="prepaid_only">Prepaid Only</option>
+        </select>
+      </div>
+      <div>
+        <button type="button" class="btn" onclick="testCodLive()"><i class="fas fa-sync-alt"></i> Test</button>
+      </div>
+    </div>
+    <div id="codTestOut" style="margin-top:.8rem;padding:.75rem 1rem;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:.88rem">
+      Current status: <strong><?= $codEval['available'] ? 'Available' : 'Blocked' ?></strong> — <?= htmlspecialchars($codEval['condition_message'], ENT_QUOTES, 'UTF-8') ?>
+    </div>
+  </div>
+  <?php else: ?>
 
   <form method="get" class="filter-bar">
     <input type="hidden" name="tab" value="<?= htmlspecialchars($tab) ?>">
@@ -331,6 +468,7 @@ th{background:#f5f5f5;font-weight:600;color:#555}
     <?php endfor; ?>
   </div>
   <?php endif; ?>
+  <?php endif; ?>
 </div>
 <script>
 function fillExpectedAmount(sel) {
@@ -338,6 +476,35 @@ function fillExpectedAmount(sel) {
     const inr = opt ? opt.getAttribute('data-inr') : '';
     if (inr) document.getElementById('receivedAmountInr').value = inr;
 }
+async function testCodLive() {
+    const out = document.getElementById('codTestOut');
+    if (!out) return;
+    const params = new URLSearchParams({
+        amount: document.getElementById('codTestAmt').value || '0',
+        pincode: document.getElementById('codTestPin').value.trim(),
+        service_type: document.getElementById('codTestSvc').value,
+        shipping_state: document.getElementById('codTestShip').value,
+        only_available: '0'
+    });
+    try {
+        const res = await fetch('/api/payment/methods.php?' + params.toString(), { cache: 'no-store' });
+        const data = await res.json();
+        const cod = (data.methods || []).find(m => m.code === 'cod');
+        if (!cod) { out.textContent = 'COD method not found.'; return; }
+        out.style.background = cod.available ? '#dcfce7' : '#fee2e2';
+        out.style.color = cod.available ? '#14532d' : '#7f1d1d';
+        out.innerHTML = `<strong>${cod.available ? 'Available' : 'Blocked'}</strong> [${cod.reason_code}] — ${cod.condition_message}`;
+    } catch (e) {
+        out.textContent = 'Unable to reach /api/payment/methods.php';
+    }
+}
+['codTestAmt', 'codTestPin', 'codTestSvc', 'codTestShip'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+        el.addEventListener('input', testCodLive);
+        el.addEventListener('change', testCodLive);
+    }
+});
 </script>
 </body>
 </html>

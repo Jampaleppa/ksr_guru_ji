@@ -62,6 +62,33 @@
       "continue": true
     },
     {
+      "src": "^/downloads/.*\\.apk$",
+      "headers": {
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": "attachment; filename=\"KSR-Guru-Ji-v3.0.apk\"",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/downloads/.*\\.aab$",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": "attachment; filename=\"KSR-Guru-Ji-v3.0.aab\"",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/downloads/.*\\.mobileconfig$",
+      "headers": {
+        "Content-Type": "application/x-apple-aspen-config",
+        "Content-Disposition": "attachment; filename=\"KSR-Guru-Ji.mobileconfig\"",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      },
+      "continue": true
+    },
+    {
       "src": "^/(images|assets|uploads/products)/(.*)$",
       "dest": "/$1/$2"
     },
@@ -88,6 +115,9 @@
     {
       "src": "^/google[a-zA-Z0-9]+\\.html$",
       "dest": "/api/index.php"
+    },
+    {
+      "handle": "filesystem"
     },
     {
       "src": "^/downloads/(.*)$",

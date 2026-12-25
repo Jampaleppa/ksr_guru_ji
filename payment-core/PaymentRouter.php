@@ -50,36 +50,21 @@ class PaymentRouter
 
     /**
      * Check if a payment method is eligible for a specific service or order amount.
+     * Delegates to PaymentMethodEvaluator so all real-time conditions stay unified.
      */
-    public function isMethodEligible(string $method, int $amountPaise, string $serviceType = 'grocery'): array
+    public function isMethodEligible(string $method, int $amountPaise, string $serviceType = 'grocery', array $extraContext = []): array
     {
-        $method = strtolower(trim($method));
+        $evaluator = new PaymentMethodEvaluator($this->pdo);
+        $result = $evaluator->evaluateOne($method, array_merge($extraContext, [
+            'amount_paise' => $amountPaise,
+            'service_type' => $serviceType,
+        ]));
 
-        if (!$this->isMethodEnabled($method)) {
-            return [
-                'eligible' => false,
-                'reason'   => "Payment method '{$method}' is currently not enabled.",
-            ];
-        }
-
-        // COD limit rule: maximum ₹2,000 (200000 paise)
-        if ($method === 'cod') {
-            if ($amountPaise > 200000) {
-                return [
-                    'eligible' => false,
-                    'reason'   => "Cash on Delivery is limited to orders up to ₹2,000. Please choose UPI or Bank Transfer.",
-                ];
-            }
-        }
-
-        // Service specific rules
-        if (in_array($serviceType, ['doctor_consultation', 'doctor_assist'], true) && $method === 'cod') {
-            return [
-                'eligible' => false,
-                'reason'   => 'Doctor consultations require prepaid payment.',
-            ];
-        }
-
-        return ['eligible' => true, 'reason' => ''];
+        return [
+            'eligible'    => (bool)$result['available'],
+            'reason'      => (string)$result['reason'],
+            'reason_code' => (string)$result['reason_code'],
+            'evaluation'  => $result,
+        ];
     }
 }
