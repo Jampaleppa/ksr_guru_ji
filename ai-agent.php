@@ -234,7 +234,7 @@ a { color:var(--brand); text-decoration:none; }
 .msg.them .bubble{background:#f1f5f9;color:var(--ink);border-bottom-left-radius:4px;}
 .msg.meta{font-size:0.78rem;color:var(--muted);margin-top:3px;margin-bottom:6px;}
 .msg.me .meta{margin-left:auto;text-align:right;}
-@keyframes fadeIn{from{opacity:0;transform:translateY:6px;}to{opacity:1;transform:translateY:0;}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}
 .typing{font-size:0.85rem;color:var(--muted);font-style:italic;}
 .empty-chat{margin-top:auto;display:flex;flex-direction:col;align-items:center;gap:8px;color:var(--muted);}
 
