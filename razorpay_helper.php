@@ -11,6 +11,13 @@ class RazorpayHelper {
     private static ?string $webhookSecret = null;
     private static ?bool $enabled = null;
 
+    public static function reset(): void {
+        self::$keyId = null;
+        self::$keySecret = null;
+        self::$webhookSecret = null;
+        self::$enabled = null;
+    }
+
     private static function init(): void {
         if (self::$keyId !== null) return;
 
@@ -18,30 +25,58 @@ class RazorpayHelper {
         self::$keyId = getenv('RAZORPAY_KEY_ID') ?: null;
         self::$keySecret = getenv('RAZORPAY_KEY_SECRET') ?: null;
         self::$webhookSecret = getenv('RAZORPAY_WEBHOOK_SECRET') ?: null;
-        self::$enabled = !empty(self::$keyId) && !empty(self::$keySecret);
+        $explicitEnabled = null;
 
         try {
             $pdo = getDBConnection();
-            $stmt = $pdo->prepare("SELECT setting_key, setting_value FROM settings WHERE category = 'payment'");
-            $stmt->execute();
-            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                if ($row['setting_key'] === 'razorpay_key_id' && !empty($row['setting_value'])) {
-                    self::$keyId = $row['setting_value'];
-                } elseif ($row['setting_key'] === 'razorpay_key_secret' && !empty($row['setting_value'])) {
-                    self::$keySecret = $row['setting_value'];
-                } elseif ($row['setting_key'] === 'razorpay_webhook_secret' && !empty($row['setting_value'])) {
-                    self::$webhookSecret = $row['setting_value'];
-                } elseif ($row['setting_key'] === 'razorpay_enabled') {
-                    self::$enabled = ($row['setting_value'] == '1' || $row['setting_value'] === 'true' || $row['setting_value'] === true);
+            try {
+                $stmt = $pdo->prepare("SELECT setting_key, setting_value FROM settings WHERE category = 'payment' OR setting_key IN ('razorpay_key_id','razorpay_key_secret','razorpay_webhook_secret','razorpay_enabled')");
+                $stmt->execute();
+                while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                    if ($row['setting_key'] === 'razorpay_key_id' && !empty($row['setting_value'])) {
+                        self::$keyId = trim((string)$row['setting_value']);
+                    } elseif ($row['setting_key'] === 'razorpay_key_secret' && !empty($row['setting_value'])) {
+                        self::$keySecret = trim((string)$row['setting_value']);
+                    } elseif ($row['setting_key'] === 'razorpay_webhook_secret' && !empty($row['setting_value'])) {
+                        self::$webhookSecret = trim((string)$row['setting_value']);
+                    } elseif ($row['setting_key'] === 'razorpay_enabled') {
+                        $explicitEnabled = ($row['setting_value'] == '1' || $row['setting_value'] === 'true' || $row['setting_value'] === true);
+                    }
                 }
+            } catch (Throwable $e) {
+                // Fallback if settings table uses `key`/`value` columns
+            }
+
+            try {
+                $gwStmt = $pdo->prepare("SELECT setting_key, setting_value FROM payment_gateway_settings WHERE gateway_code = 'razorpay'");
+                $gwStmt->execute();
+                while ($row = $gwStmt->fetch(PDO::FETCH_ASSOC)) {
+                    $k = (string)($row['setting_key'] ?? '');
+                    $v = trim((string)($row['setting_value'] ?? ''));
+                    if (($k === 'key_id' || $k === 'razorpay_key_id') && $v !== '') {
+                        self::$keyId = $v;
+                    } elseif (($k === 'key_secret' || $k === 'razorpay_key_secret') && $v !== '') {
+                        self::$keySecret = $v;
+                    } elseif (($k === 'webhook_secret' || $k === 'razorpay_webhook_secret') && $v !== '') {
+                        self::$webhookSecret = $v;
+                    } elseif ($k === 'enabled' || $k === 'razorpay_enabled') {
+                        $explicitEnabled = ($v === '1' || strtolower($v) === 'true');
+                    }
+                }
+            } catch (Throwable $e) {
+                // payment_gateway_settings may not exist in all contexts
             }
         } catch (Exception $e) {
             error_log("RazorpayHelper init database query error: " . $e->getMessage());
         }
 
-        // If keys are empty or test placeholders, disable gateway unless configured
+        // If keys are empty or placeholders, disable gateway unless configured
         if (empty(self::$keyId) || empty(self::$keySecret)) {
             self::$enabled = false;
+        } elseif ($explicitEnabled !== null) {
+            self::$enabled = $explicitEnabled;
+        } else {
+            self::$enabled = true;
         }
     }
 

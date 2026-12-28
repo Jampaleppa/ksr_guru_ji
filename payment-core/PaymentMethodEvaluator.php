@@ -530,6 +530,9 @@ class PaymentMethodEvaluator
                 require_once $helperPath;
             }
             if (class_exists('\RazorpayHelper')) {
+                \RazorpayHelper::reset();
+                $keyId   = \RazorpayHelper::getKeyId();
+                $secret  = \RazorpayHelper::getKeySecret();
                 $enabled = \RazorpayHelper::isEnabled();
                 $mock    = \RazorpayHelper::isMockMode();
                 if ($enabled) {
@@ -538,6 +541,14 @@ class PaymentMethodEvaluator
                         'status'  => 'ready',
                         'mode'    => $mock ? 'test' : 'live',
                         'message' => '',
+                    ];
+                }
+                if (!empty($keyId) && !empty($secret)) {
+                    return [
+                        'ready'   => false,
+                        'status'  => 'disabled',
+                        'mode'    => $mock ? 'test' : 'live',
+                        'message' => 'Razorpay gateway is currently disabled in settings.',
                     ];
                 }
             }

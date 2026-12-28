@@ -97,12 +97,50 @@ try {
     $mgr    = new PaymentManager($pdo);
     $result = $mgr->createPayment($orderId, $userId, $method, $idempotencyKey);
 
-    $instructions = match ($method) {
-        'upi'           => ['action' => 'redirect', 'url' => "/payment-methods/upi/merchant_qr.php?pid={$result['payment_id']}&oid={$orderId}"],
-        'cod'           => ['action' => 'redirect', 'url' => "/payment-methods/cod/create_collection.php?pid={$result['payment_id']}&oid={$orderId}"],
-        'bank_transfer' => ['action' => 'redirect', 'url' => "/payment-methods/bank-transfer/instructions.php?pid={$result['payment_id']}&oid={$orderId}"],
-        default         => ['action' => 'redirect', 'url' => "/payment/index.php?oid={$orderId}"],
-    };
+    if (in_array($method, ['razorpay', 'card', 'netbanking'], true)) {
+        require_once dirname(__DIR__, 2) . '/razorpay_helper.php';
+        $amountInr = round($result['amount_paise'] / 100, 2);
+        $rzpOrder  = \RazorpayHelper::createOrder($amountInr, $result['payment_id']);
+        if (empty($rzpOrder['success']) || empty($rzpOrder['id'])) {
+            http_response_code(502);
+            echo json_encode([
+                'success' => false,
+                'error'   => $rzpOrder['error'] ?? 'Unable to initialize Razorpay order.',
+            ]);
+            exit;
+        }
+
+        // Persist gateway_code + razorpay_order_id on payment_transactions
+        $metaJson = json_encode([
+            'razorpay_order_id' => $rzpOrder['id'],
+            'mock'              => !empty($rzpOrder['mock']),
+            'requested_method'  => $method,
+        ], JSON_UNESCAPED_SLASHES);
+        $pdo->prepare(
+            "UPDATE payment_transactions SET gateway_code = 'razorpay', metadata = ? WHERE payment_id = ?"
+        )->execute([$metaJson, $result['payment_id']]);
+
+        $instructions = [
+            'action'            => 'razorpay_checkout',
+            'key_id'            => \RazorpayHelper::getKeyId(),
+            'razorpay_order_id' => $rzpOrder['id'],
+            'amount_paise'      => (int)$result['amount_paise'],
+            'currency'          => 'INR',
+            'name'              => 'KSR GURU JI',
+            'description'       => 'Order #' . ($orderRow['order_number'] ?? $orderId),
+            'payment_id'        => $result['payment_id'],
+            'order_id'          => $orderId,
+            'prefill_method'    => $method === 'card' ? 'card' : ($method === 'netbanking' ? 'netbanking' : null),
+            'mock'              => !empty($rzpOrder['mock']),
+        ];
+    } else {
+        $instructions = match ($method) {
+            'upi'           => ['action' => 'redirect', 'url' => "/payment-methods/upi/merchant_qr.php?pid={$result['payment_id']}&oid={$orderId}"],
+            'cod'           => ['action' => 'redirect', 'url' => "/payment-methods/cod/create_collection.php?pid={$result['payment_id']}&oid={$orderId}"],
+            'bank_transfer' => ['action' => 'redirect', 'url' => "/payment-methods/bank-transfer/instructions.php?pid={$result['payment_id']}&oid={$orderId}"],
+            default         => ['action' => 'redirect', 'url' => "/payment/index.php?oid={$orderId}"],
+        };
+    }
 
     echo json_encode([
         'success'      => true,

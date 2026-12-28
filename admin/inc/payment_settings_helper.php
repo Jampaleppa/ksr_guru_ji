@@ -252,17 +252,21 @@ if (!function_exists('ksrAdminSaveMethodConditions')) {
         }
 
         // Update optional metadata on payment_methods if provided
-        if (isset($input['label']) || isset($input['description']) || isset($input['display_order'])) {
+        if (isset($input['label']) || isset($input['description']) || isset($input['display_order']) || isset($input['icon'])) {
             $label = trim((string)($input['label'] ?? ''));
             $desc  = trim((string)($input['description'] ?? ''));
+            $icon  = preg_replace('/[^a-zA-Z0-9\-_ ]/', '', trim((string)($input['icon'] ?? 'fa-credit-card')));
+            if ($icon === '') {
+                $icon = 'fa-credit-card';
+            }
             $order = max(1, min(255, (int)($input['display_order'] ?? 10)));
             if ($label !== '') {
                 try {
                     $pdo->prepare(
                         "UPDATE payment_methods
-                            SET label = ?, description = ?, display_order = ?, is_enabled = ?
+                            SET label = ?, description = ?, icon = ?, display_order = ?, is_enabled = ?
                           WHERE code = ?"
-                    )->execute([$label, $desc, $order, $isEnabled ? 1 : 0, $code]);
+                    )->execute([$label, $desc, $icon, $order, $isEnabled ? 1 : 0, $code]);
                 } catch (\Throwable $e) {
                     // ignore
                 }
@@ -285,6 +289,50 @@ if (!function_exists('ksrAdminSaveMethodConditions')) {
         }
 
         return ['ok' => true];
+    }
+}
+
+if (!function_exists('ksrAdminCreatePaymentMethod')) {
+    /**
+     * Insert a new payment_methods row with validation.
+     *
+     * @return array{ok:bool, error?:string}
+     */
+    function ksrAdminCreatePaymentMethod(\PDO $pdo, array $input): array
+    {
+        $code  = strtolower(trim((string)($input['code'] ?? '')));
+        $label = trim((string)($input['label'] ?? ''));
+        $desc  = trim((string)($input['description'] ?? ''));
+        $icon  = preg_replace('/[^a-zA-Z0-9\-_ ]/', '', trim((string)($input['icon'] ?? 'fa-credit-card')));
+        if ($icon === '') {
+            $icon = 'fa-credit-card';
+        }
+        $order     = max(1, min(255, (int)($input['display_order'] ?? 20)));
+        $isEnabled = !empty($input['is_enabled']) ? 1 : 0;
+
+        if (!preg_match('/^[a-z][a-z0-9_]{1,29}$/', $code)) {
+            return ['ok' => false, 'error' => 'Method code must be 2–30 lowercase letters, digits, or underscores (starting with a letter).'];
+        }
+        if ($label === '' || mb_strlen($label) > 100) {
+            return ['ok' => false, 'error' => 'Display label is required (max 100 characters).'];
+        }
+
+        try {
+            $chk = $pdo->prepare("SELECT COUNT(*) FROM payment_methods WHERE code = ?");
+            $chk->execute([$code]);
+            if ((int)$chk->fetchColumn() > 0) {
+                return ['ok' => false, 'error' => "Payment method '{$code}' already exists."];
+            }
+
+            $stmt = $pdo->prepare(
+                "INSERT INTO payment_methods (code, label, description, icon, is_enabled, display_order)
+                 VALUES (?, ?, ?, ?, ?, ?)"
+            );
+            $stmt->execute([$code, $label, $desc, $icon, $isEnabled, $order]);
+            return ['ok' => true];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => 'Database error: ' . $e->getMessage()];
+        }
     }
 }
 

@@ -46,6 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
             exit;
         }
 
+        if (class_exists('\RazorpayHelper') && method_exists('\RazorpayHelper', 'reset')) {
+            \RazorpayHelper::reset();
+        }
         $eval = (new PaymentMethodEvaluator($pdo))->evaluateAll([]);
         echo json_encode([
             'success' => true,
@@ -126,6 +129,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['form_action'])) {
                 $msg     = 'All payment method conditions saved and live immediately.';
                 $msgType = 'ok';
             }
+        } elseif ($formAction === 'add_method') {
+            $res = ksrAdminCreatePaymentMethod($pdo, (array)($_POST['new_method'] ?? []));
+            if (!empty($res['ok'])) {
+                $msg     = 'New payment method added and available for configuration.';
+                $msgType = 'ok';
+            } else {
+                $msg     = $res['error'] ?? 'Could not add payment method.';
+                $msgType = 'error';
+            }
         } elseif ($formAction === 'save_gateway_keys') {
             $errors = [];
 
@@ -161,26 +173,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['form_action'])) {
                     }
                 }
 
-                // Razorpay settings (stored in `settings` with category='payment')
+                // Razorpay settings (stored in both `settings` and `payment_gateway_settings` for cross-schema compatibility)
                 $rzpEnabled = !empty($_POST['razorpay_enabled']) ? '1' : '0';
                 $rzpKeyId   = trim((string)($_POST['razorpay_key_id'] ?? ''));
                 $rzpSecret  = trim((string)($_POST['razorpay_key_secret'] ?? ''));
                 $rzpWebhook = trim((string)($_POST['razorpay_webhook_secret'] ?? ''));
 
-                ksrAdminUpsertGlobalSetting($pdo, 'razorpay_enabled', $rzpEnabled, 'payment');
-                ksrAdminSyncMethodEnabled($pdo, 'razorpay', $rzpEnabled === '1');
-                if (isset($_POST['razorpay_key_id'])) {
-                    ksrAdminUpsertGlobalSetting($pdo, 'razorpay_key_id', $rzpKeyId, 'payment');
-                }
-                if ($rzpSecret !== '') {
-                    ksrAdminUpsertGlobalSetting($pdo, 'razorpay_key_secret', $rzpSecret, 'payment');
-                }
-                if ($rzpWebhook !== '') {
-                    ksrAdminUpsertGlobalSetting($pdo, 'razorpay_webhook_secret', $rzpWebhook, 'payment');
-                }
+                if ($rzpKeyId !== '' && !preg_match('/^rzp_(test|live)_[A-Za-z0-9]+$/', $rzpKeyId)) {
+                    $msg     = 'Razorpay Key ID should start with rzp_test_ or rzp_live_.';
+                    $msgType = 'error';
+                } else {
+                    ksrAdminUpsertGlobalSetting($pdo, 'razorpay_enabled', $rzpEnabled, 'payment');
+                    ksrAdminUpsertGatewaySetting($pdo, 'razorpay', 'enabled', $rzpEnabled, $adminId, 0);
+                    ksrAdminSyncMethodEnabled($pdo, 'razorpay', $rzpEnabled === '1');
+                    if (isset($_POST['razorpay_key_id'])) {
+                        ksrAdminUpsertGlobalSetting($pdo, 'razorpay_key_id', $rzpKeyId, 'payment');
+                        ksrAdminUpsertGatewaySetting($pdo, 'razorpay', 'key_id', $rzpKeyId, $adminId, 0);
+                    }
+                    if ($rzpSecret !== '') {
+                        ksrAdminUpsertGlobalSetting($pdo, 'razorpay_key_secret', $rzpSecret, 'payment');
+                        ksrAdminUpsertGatewaySetting($pdo, 'razorpay', 'key_secret', $rzpSecret, $adminId, 1);
+                    }
+                    if ($rzpWebhook !== '') {
+                        ksrAdminUpsertGlobalSetting($pdo, 'razorpay_webhook_secret', $rzpWebhook, 'payment');
+                        ksrAdminUpsertGatewaySetting($pdo, 'razorpay', 'webhook_secret', $rzpWebhook, $adminId, 1);
+                    }
 
-                $msg     = 'Gateway credentials and merchant details saved.';
-                $msgType = 'ok';
+                    if (class_exists('\RazorpayHelper') && method_exists('\RazorpayHelper', 'reset')) {
+                        \RazorpayHelper::reset();
+                    }
+                    $msg     = 'Gateway credentials and merchant details saved.';
+                    $msgType = 'ok';
+                }
             }
         }
     }
@@ -189,17 +213,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['form_action'])) {
 // ── Load Current State ───────────────────────────────────────────────────────
 $gwData         = ksrAdminLoadGatewaySettings($pdo);
 $gwSettings     = $gwData['settings'];
+$gwHasSecret    = $gwData['has_secret'];
 $globalSettings = ksrAdminLoadGlobalSettings($pdo);
 $evaluator      = new PaymentMethodEvaluator($pdo);
 $initialEval    = $evaluator->evaluateAll([]);
 $evalMethods    = $initialEval['methods'];
 $evalHealth     = $initialEval['health'];
 
-$rzpKeyId       = (string)($globalSettings['razorpay_key_id'] ?? getenv('RAZORPAY_KEY_ID') ?: '');
-$rzpHasSecret   = !empty($globalSettings['razorpay_key_secret']) || !empty(getenv('RAZORPAY_KEY_SECRET'));
-$rzpHasWebhook  = !empty($globalSettings['razorpay_webhook_secret']) || !empty(getenv('RAZORPAY_WEBHOOK_SECRET'));
-$rzpEnabledFlag = ($globalSettings['razorpay_enabled'] ?? '0') === '1'
-    || (!isset($globalSettings['razorpay_enabled']) && !empty($rzpKeyId) && $rzpHasSecret);
+$rzpGw          = $gwSettings['razorpay'] ?? [];
+$rzpGwSec       = $gwHasSecret['razorpay'] ?? [];
+$rzpKeyId       = (string)($globalSettings['razorpay_key_id'] ?? $rzpGw['key_id'] ?? getenv('RAZORPAY_KEY_ID') ?: '');
+$rzpHasSecret   = !empty($globalSettings['razorpay_key_secret']) || !empty($rzpGwSec['key_secret']) || !empty($rzpGw['key_secret']) || !empty(getenv('RAZORPAY_KEY_SECRET'));
+$rzpHasWebhook  = !empty($globalSettings['razorpay_webhook_secret']) || !empty($rzpGwSec['webhook_secret']) || !empty($rzpGw['webhook_secret']) || !empty(getenv('RAZORPAY_WEBHOOK_SECRET'));
+$rzpEnabledRaw  = $globalSettings['razorpay_enabled'] ?? $rzpGw['enabled'] ?? null;
+$rzpEnabledFlag = $rzpEnabledRaw !== null
+    ? ($rzpEnabledRaw === '1')
+    : (!empty($rzpKeyId) && $rzpHasSecret);
 
 if (!function_exists('sv')) {
     function sv(array $settings, string $gw, string $key): string
@@ -333,20 +362,30 @@ if (!function_exists('sv')) {
     </div>
 
     <div id="simResults" class="sim-results">
-      <?php foreach ($evalMethods as $em): ?>
+      <?php foreach ($evalMethods as $em):
+        $mCode = $em['code'];
+        $cfgAnchor = in_array($mCode, ['razorpay', 'card', 'netbanking'], true) ? '#razorpay-config' : ($mCode === 'upi' ? '#upi-config' : ($mCode === 'bank_transfer' ? '#bank-config' : ''));
+      ?>
         <div class="sim-card <?= $em['available'] ? 'ok' : 'blocked' ?>">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem;margin-bottom:.35rem">
-            <strong><?= htmlspecialchars($em['label'], ENT_QUOTES, 'UTF-8') ?></strong>
-            <span class="badge <?= $em['available'] ? 'b-ok' : 'b-err' ?>">
-              <?= $em['available'] ? 'Available' : 'Blocked' ?>
-            </span>
+            <strong><i class="fas <?= htmlspecialchars($em['icon'], ENT_QUOTES, 'UTF-8') ?>" style="color:#1a7f4b"></i> <?= htmlspecialchars($em['label'], ENT_QUOTES, 'UTF-8') ?></strong>
+            <label class="switch-lbl" title="One-click enable/disable">
+              <input type="checkbox" data-quick-toggle="<?= htmlspecialchars($mCode, ENT_QUOTES, 'UTF-8') ?>"
+                     <?= $em['is_enabled'] ? 'checked' : '' ?>
+                     onchange="instantToggle('toggle_method', '<?= htmlspecialchars($mCode, ENT_QUOTES, 'UTF-8') ?>', this.checked)">
+              <span><?= $em['is_enabled'] ? 'On' : 'Off' ?></span>
+            </label>
           </div>
-          <div style="font-size:.78rem;color:#475569;margin-bottom:.35rem">
-            Mode: <span class="badge b-muted"><?= htmlspecialchars($em['gateway_mode'], ENT_QUOTES, 'UTF-8') ?></span>
-            Health: <span class="badge <?= $em['gateway_ready'] ? 'b-ok' : 'b-warn' ?>"><?= htmlspecialchars($em['gateway_status'], ENT_QUOTES, 'UTF-8') ?></span>
+          <div style="font-size:.78rem;color:#475569;margin-bottom:.35rem;display:flex;gap:.3rem;flex-wrap:wrap;align-items:center">
+            <span class="badge <?= $em['available'] ? 'b-ok' : 'b-err' ?>"><?= $em['available'] ? 'Available' : 'Blocked' ?></span>
+            <span class="badge b-muted">Mode: <?= htmlspecialchars($em['gateway_mode'], ENT_QUOTES, 'UTF-8') ?></span>
+            <span class="badge <?= $em['gateway_ready'] ? 'b-ok' : 'b-warn' ?>"><?= htmlspecialchars($em['gateway_status'], ENT_QUOTES, 'UTF-8') ?></span>
           </div>
           <div style="font-size:.8rem;color:<?= $em['available'] ? '#166534' : '#991b1b' ?>">
             <?= htmlspecialchars($em['condition_message'], ENT_QUOTES, 'UTF-8') ?>
+            <?php if (!$em['gateway_ready'] && $cfgAnchor !== ''): ?>
+              <a href="<?= $cfgAnchor ?>" style="color:#1d4ed8;font-weight:700;margin-left:.25rem">Configure Keys →</a>
+            <?php endif; ?>
           </div>
         </div>
       <?php endforeach; ?>
@@ -422,7 +461,7 @@ if (!function_exists('sv')) {
             </div>
             <div class="toggle-group">
               <label class="switch-lbl">
-                <input type="checkbox" name="methods[<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>][is_enabled]" value="1"
+                <input type="checkbox" data-card-toggle="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>" name="methods[<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>][is_enabled]" value="1"
                        <?= $em['is_enabled'] ? 'checked' : '' ?>
                        onchange="instantToggle('toggle_method', '<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>', this.checked)">
                 Enabled
@@ -449,6 +488,10 @@ if (!function_exists('sv')) {
             <div class="form-row">
               <label>Description</label>
               <input type="text" name="methods[<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>][description]" value="<?= htmlspecialchars($em['description'], ENT_QUOTES, 'UTF-8') ?>">
+            </div>
+            <div class="form-row">
+              <label>Icon Class (FontAwesome)</label>
+              <input type="text" name="methods[<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>][icon]" value="<?= htmlspecialchars($em['icon'], ENT_QUOTES, 'UTF-8') ?>" placeholder="fa-credit-card">
             </div>
             <div class="form-row">
               <label>Display Order</label>
@@ -495,18 +538,59 @@ if (!function_exists('sv')) {
     </form>
   </div>
 
+  <!-- 3b. Add New Payment Method -->
+  <div class="section">
+    <h3><span><i class="fas fa-plus-circle"></i> Add New Payment Method</span></h3>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="form_action" value="add_method">
+      <div class="grid-3">
+        <div class="form-row">
+          <label>Method Code * (lowercase, e.g. <code>card</code>, <code>wallet</code>)</label>
+          <input type="text" name="new_method[code]" required pattern="[a-z][a-z0-9_]{1,29}" placeholder="e.g. razorpay">
+        </div>
+        <div class="form-row">
+          <label>Display Label *</label>
+          <input type="text" name="new_method[label]" required maxlength="100" placeholder="e.g. Credit / Debit Card">
+        </div>
+        <div class="form-row">
+          <label>Description</label>
+          <input type="text" name="new_method[description]" maxlength="255" placeholder="Short description shown at checkout">
+        </div>
+        <div class="form-row">
+          <label>Icon Class (FontAwesome)</label>
+          <input type="text" name="new_method[icon]" value="fa-credit-card" placeholder="fa-credit-card">
+        </div>
+        <div class="form-row">
+          <label>Display Order</label>
+          <input type="number" name="new_method[display_order]" value="20" min="1" max="255">
+        </div>
+        <div class="form-row" style="justify-content:center">
+          <label class="switch-lbl" style="margin-top:1.1rem">
+            <input type="checkbox" name="new_method[is_enabled]" value="1" checked>
+            Enable Immediately
+          </label>
+        </div>
+      </div>
+      <button type="submit" class="btn-save"><i class="fas fa-plus"></i> Add Payment Method</button>
+    </form>
+  </div>
+
   <!-- 4. Gateway Credentials & Merchant Details -->
   <form method="post">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="form_action" value="save_gateway_keys">
 
-    <div class="section">
+    <div class="section" id="razorpay-config">
       <h3>
-        <span><i class="fas fa-bolt"></i> Razorpay Online Gateway (Cards / UPI / NetBanking)</span>
+        <span><i class="fas fa-bolt"></i> Razorpay Online Gateway (Razorpay / Cards / NetBanking)</span>
         <span class="badge <?= str_starts_with($rzpKeyId, 'rzp_live_') ? 'b-ok' : (str_starts_with($rzpKeyId, 'rzp_test_') ? 'b-warn' : 'b-muted') ?>">
           <?= str_starts_with($rzpKeyId, 'rzp_live_') ? 'Live Mode' : (str_starts_with($rzpKeyId, 'rzp_test_') ? 'Test Mode' : 'Unconfigured') ?>
         </span>
       </h3>
+      <p style="margin:.2rem 0 .9rem;font-size:.83rem;color:#475569">
+        Configuring Razorpay Test (<code>rzp_test_...</code>) or Live (<code>rzp_live_...</code>) credentials powers <strong>Razorpay</strong>, <strong>Card</strong>, and <strong>NetBanking</strong> online payments at checkout.
+      </p>
       <div class="grid-2">
         <div class="form-row">
           <label><input type="checkbox" name="razorpay_enabled" value="1" <?= $rzpEnabledFlag ? 'checked' : '' ?>> Enable Razorpay Gateway</label>
@@ -526,7 +610,7 @@ if (!function_exists('sv')) {
       </div>
     </div>
 
-    <div class="section">
+    <div class="section" id="upi-config">
       <h3><span><i class="fas fa-mobile-alt"></i> UPI Merchant Settings</span></h3>
       <div class="grid-2">
         <div class="form-row"><label>Merchant Name</label>
@@ -547,7 +631,7 @@ if (!function_exists('sv')) {
       </div>
     </div>
 
-    <div class="section">
+    <div class="section" id="bank-config">
       <h3><span><i class="fas fa-university"></i> Bank Transfer Settings</span></h3>
       <div class="grid-2">
         <div class="form-row"><label>Account Holder Name</label>
@@ -603,6 +687,11 @@ async function instantToggle(action, code, checked) {
       showToast(data.error || 'Failed to update setting.', false);
       return;
     }
+    if (action === 'toggle_method' && code) {
+      document.querySelectorAll(`[data-quick-toggle="${code}"], [data-card-toggle="${code}"]`).forEach(cb => {
+        cb.checked = !!checked;
+      });
+    }
     showToast(data.message || 'Updated.', true);
     refreshSimulator();
   } catch (e) {
@@ -635,20 +724,32 @@ async function refreshSimulator() {
       `<span class="badge b-info">${Number(h.available_count || 0)} / ${Number(h.total_count || 0)} Available</span>`;
 
     const container = document.getElementById('simResults');
-    container.innerHTML = (data.methods || []).map(m => `
+    container.innerHTML = (data.methods || []).map(m => {
+      const cfgAnchor = ['razorpay', 'card', 'netbanking'].includes(m.code)
+        ? '#razorpay-config'
+        : (m.code === 'upi' ? '#upi-config' : (m.code === 'bank_transfer' ? '#bank-config' : ''));
+      const cfgLink = (!m.gateway_ready && cfgAnchor)
+        ? ` <a href="${cfgAnchor}" style="color:#1d4ed8;font-weight:700;margin-left:.25rem">Configure Keys →</a>`
+        : '';
+      return `
       <div class="sim-card ${m.available ? 'ok' : 'blocked'}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem;margin-bottom:.35rem">
-          <strong>${escHtml(m.label)}</strong>
-          <span class="badge ${m.available ? 'b-ok' : 'b-err'}">${m.available ? 'Available' : 'Blocked'}</span>
+          <strong><i class="fas ${escHtml(m.icon || 'fa-credit-card')}" style="color:#1a7f4b"></i> ${escHtml(m.label)}</strong>
+          <label class="switch-lbl" title="One-click enable/disable">
+            <input type="checkbox" data-quick-toggle="${escHtml(m.code)}" ${m.is_enabled ? 'checked' : ''}
+                   onchange="instantToggle('toggle_method', '${escHtml(m.code)}', this.checked)">
+            <span>${m.is_enabled ? 'On' : 'Off'}</span>
+          </label>
         </div>
-        <div style="font-size:.78rem;color:#475569;margin-bottom:.35rem">
-          Mode: <span class="badge b-muted">${escHtml(m.gateway_mode)}</span>
-          Health: <span class="badge ${m.gateway_ready ? 'b-ok' : 'b-warn'}">${escHtml(m.gateway_status)}</span>
+        <div style="font-size:.78rem;color:#475569;margin-bottom:.35rem;display:flex;gap:.3rem;flex-wrap:wrap;align-items:center">
+          <span class="badge ${m.available ? 'b-ok' : 'b-err'}">${m.available ? 'Available' : 'Blocked'}</span>
+          <span class="badge b-muted">Mode: ${escHtml(m.gateway_mode)}</span>
+          <span class="badge ${m.gateway_ready ? 'b-ok' : 'b-warn'}">${escHtml(m.gateway_status)}</span>
           <span class="badge b-muted">${escHtml(m.reason_code)}</span>
         </div>
-        <div style="font-size:.8rem;color:${m.available ? '#166534' : '#991b1b'}">${escHtml(m.condition_message)}</div>
-      </div>
-    `).join('');
+        <div style="font-size:.8rem;color:${m.available ? '#166534' : '#991b1b'}">${escHtml(m.condition_message)}${cfgLink}</div>
+      </div>`;
+    }).join('');
   } catch (e) {
     // ignore transient errors
   }

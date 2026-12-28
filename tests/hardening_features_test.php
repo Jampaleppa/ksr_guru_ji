@@ -231,6 +231,10 @@ hAssert("Inventory reservation blocks other sessions while excluding holder", $r
 ksrReleaseSessionReservations($pdo, $otherSid);
 hAssert("Session inventory reservation releases cleanly", ksrGetReservedQuantity($pdo, $prodId, 'my_sess_1') === 0);
 
+// Seed valid UPI merchant config so UPI direct-order path succeeds
+$pdo->prepare("UPDATE payment_gateway_settings SET setting_value = 'merchant@ksrguruji.in' WHERE gateway_code = 'upi' AND setting_key IN ('upi_id','vpa')")->execute();
+$pdo->prepare("UPDATE payment_gateway_settings SET setting_value = 'qr-ksrguruji.png' WHERE gateway_code = 'upi' AND setting_key = 'qr_image_path'")->execute();
+
 // 7. Duplicate UTR guard + Delivery OTP + Reports SQL + Search filters + Offers
 echo "\n6. Verifying duplicate UTR check, delivery OTP gate, reports & offers...\n";
 $dupUtr = 'DUPUTR' . strtoupper(bin2hex(random_bytes(5)));

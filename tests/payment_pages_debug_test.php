@@ -641,7 +641,7 @@ assertTest(
 $resSetAdmin = runSubprocessPage('admin/payments/settings.php', ['user_id' => 999, 'role' => 'admin']);
 assertTest(
     "admin/payments/settings.php renders Payment Gateway Settings",
-    $resSetAdmin['code'] === 0 && str_contains($resSetAdmin['stdout'], 'Payment Gateway Settings')
+    $resSetAdmin['code'] === 0 && str_contains($resSetAdmin['stdout'], 'Gateway Settings')
 );
 
 // 7.5 Disputes POST resolution (verifying portable SQLite/MySQL CASE WHEN)

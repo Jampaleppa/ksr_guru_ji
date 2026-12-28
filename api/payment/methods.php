@@ -12,12 +12,13 @@ header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 (new SecurityManager())->sendCORSHeaders();
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+$reqMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($reqMethod === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
 
-if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)) {
+if (!in_array($reqMethod, ['GET', 'POST'], true)) {
     http_response_code(405);
     echo json_encode(['success' => false, 'error' => 'GET or POST required.']);
     exit;
@@ -28,7 +29,7 @@ if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
 }
 
 $input = $_GET;
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($reqMethod === 'POST') {
     $rawBody = file_get_contents('php://input');
     $jsonBody = is_string($rawBody) && $rawBody !== '' ? json_decode($rawBody, true) : null;
     $input = array_merge($_GET, is_array($jsonBody) ? $jsonBody : $_POST);

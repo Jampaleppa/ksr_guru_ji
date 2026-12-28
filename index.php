@@ -404,13 +404,6 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                         <span id="themeIcon">🌙</span>
                     </button>
 
-                    <!-- Cart Link -->
-                    <a href="/cart.php" class="cart-link" id="cartLink">
-                        <i class="fas fa-shopping-cart"></i>
-                        <span class="cart-text">Cart</span>
-                        <span class="cart-badge" id="cartCount"><?php echo $cartCount; ?></span>
-                    </a>
-
                     <!-- User Dropdown -->
                     <div class="user-dropdown">
                         <button class="user-btn" aria-label="User Profile"><i class="fas fa-user"></i></button>
@@ -436,6 +429,14 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                             <a href="/b2b/marketplace.php"><i class="fas fa-store"></i>B2B</a>
                         </div>
                     </div>
+
+                    <!-- Cart Link -->
+                    <a href="/cart.php" class="cart-link" id="cartLink">
+                        <i class="fas fa-shopping-cart"></i>
+                        <span class="cart-text">Cart</span>
+                        <span class="cart-badge" id="cartCount"><?php echo $cartCount; ?></span>
+                    </a>
+
 
                     <!-- Support Link icon style -->
                     <a href="/support.php" class="nav-link-support" title="Support"><i class="fas fa-headset"></i></a>
@@ -819,7 +820,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <div class="stars">★★★★★</div>
                     <p>"Together We Grow, Together We Succeed! Local Shops, Global Dreams! ❤️🙏"</p>
                     <div class="reviewer">
-                        <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">K</div>
+                        <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">S</div>
                         <div>
                             <div class="name">Shirajkhaan(Chai Club) Gajendragad</div>
                             <div style="font-size:0.75rem;color:var(--text-muted);">Gajendragad</div>
@@ -841,7 +842,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <div class="stars">★★★★★</div>
                     <p>"KSR GURU JI is your one-stop platform for shopping, groceries, healthcare, local businesses and doorstep delivery — support local shops, empower local businesses, and grow together! ❤️🙏"</p>
                     <div class="reviewer">
-                        <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">K</div>
+                        <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">G</div>
                         <div>
                             <div class="name">Girish(Banashree computer centre)</div>
                             <div style="font-size:0.75rem;color:var(--text-muted);">Gajendragad</div>
@@ -853,7 +854,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                 <div class="stars">★★★★★</div>
                 <p>"KSR GURU JI – One Platform for Everyone, Supporting Every Family, Every Business and Every Community.! ❤️🙏"</p>
                 <div class="reviewer">
-                    <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">K</div>
+                    <div style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:1rem;">JRAM</div>
                     <div>
                         <div class="name">Jai RAM Friends Groups Gajendragad</div>
                         <div style="font-size:0.75rem;color:var(--text-muted);">Gajendragad</div>

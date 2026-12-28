@@ -85,6 +85,7 @@ $errText = $errMap[$errCode] ?? '';
 <title>Select Payment — KSR GURU JI PAY</title>
 <link rel="stylesheet" href="/assets/css/style.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4f7f6;font-family:'Segoe UI',system-ui,sans-serif;color:#1f2937}
@@ -167,11 +168,11 @@ body{margin:0;background:#f4f7f6;font-family:'Segoe UI',system-ui,sans-serif;col
     <?php foreach ($methods as $m): ?>
       <?php
         $code        = (string)$m['code'];
-        $comingSoon  = in_array($code, ['card', 'net_banking', 'wallet'], true);
-        $eligibility = $comingSoon ? ['eligible' => false, 'reason' => 'Coming Soon'] : $router->isMethodEligible($code, $amountPaise);
-        $isDisabled  = $comingSoon || empty($eligibility['eligible']);
-        $tagText     = $comingSoon ? 'Coming Soon' : ($isDisabled ? 'Unavailable' : 'Available');
-        $tagClass    = $comingSoon ? '' : ($isDisabled ? 'unavailable' : 'available');
+                $comingSoon  = in_array($code, ['wallet'], true);
+                $eligibility = $comingSoon ? ['eligible' => false, 'reason' => 'Coming Soon'] : $router->isMethodEligible($code, $amountPaise);
+                $isDisabled  = $comingSoon || empty($eligibility['eligible']);
+                $tagText     = $comingSoon ? 'Coming Soon' : ($isDisabled ? 'Unavailable' : 'Available');
+                $tagClass    = $comingSoon ? '' : ($isDisabled ? 'unavailable' : 'available');
       ?>
       <button type="button"
               class="method-btn <?= $isDisabled ? 'disabled-method' : '' ?>"
@@ -262,7 +263,12 @@ async function refreshLiveMethods() {
       const pill = btn.querySelector('.pill-tag');
       const desc = btn.querySelector('.method-desc');
 
-      if (pill) {
+      if (!pill) {
+        const p = document.createElement('span');
+        p.className = 'pill-tag ' + badge.cls;
+        p.textContent = badge.text;
+        btn.appendChild(p);
+      } else {
         pill.className = 'pill-tag ' + badge.cls;
         pill.textContent = badge.text;
       }
@@ -339,6 +345,120 @@ document.getElementById('payForm').addEventListener('submit', function(e) {
     document.getElementById('clientErr').style.display = 'flex';
   }
 });
+
+// Auto-launch Razorpay Checkout when redirected from payment/create_payment.php (?launch_rzp=1&pid=...&method=...)
+(async function maybeLaunchRazorpay() {
+  const qs = new URLSearchParams(window.location.search);
+  if (qs.get('launch_rzp') !== '1') return;
+  const method = (qs.get('method') || 'razorpay').toLowerCase();
+  if (!['razorpay', 'card', 'netbanking'].includes(method)) return;
+
+  const btn = document.getElementById('proceedBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Opening Razorpay Checkout...</span>';
+  }
+
+  try {
+    const res = await fetch('/api/payment/create.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ order_id: ORDER_ID, payment_method: method })
+    });
+    const data = await res.json();
+    if (!data || !data.success || !data.instructions || data.instructions.action !== 'razorpay_checkout') {
+      throw new Error((data && data.error) || 'Unable to initialize Razorpay checkout.');
+    }
+
+    const inst = data.instructions;
+    const verifyAndRedirect = async (rzpPaymentId, rzpOrderId, rzpSig) => {
+      const vRes = await fetch('/api/payment/razorpay_verify.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          order_id: ORDER_ID,
+          payment_id: inst.payment_id || data.payment_id,
+          razorpay_order_id: rzpOrderId,
+          razorpay_payment_id: rzpPaymentId,
+          razorpay_signature: rzpSig
+        })
+      });
+      const vData = await vRes.json();
+      if (vData && vData.success && vData.redirect_url) {
+        window.location.href = vData.redirect_url;
+        return;
+      }
+      throw new Error((vData && vData.error) || 'Payment verification failed.');
+    };
+
+    if (inst.mock || typeof Razorpay === 'undefined') {
+      const pidMock = 'pay_mock_' + Math.random().toString(36).slice(2, 10);
+      const sigMock = 'sig_mock_' + Math.random().toString(36).slice(2, 14);
+      const overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.65);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
+      overlay.innerHTML = `
+        <div style="background:#fff;border-radius:16px;max-width:400px;width:100%;padding:1.5rem;text-align:center;box-shadow:0 20px 45px rgba(0,0,0,.25);">
+          <h3 style="margin:0 0 .35rem;">Razorpay Sandbox</h3>
+          <p style="color:#6b7280;font-size:.88rem;margin:0 0 1rem;">Order #${ORDER_ID} · ${TOTAL_DISPLAY}</p>
+          <button type="button" id="rzpMockOk" style="width:100%;padding:.8rem;background:#1a7f4b;color:#fff;border:none;border-radius:10px;font-weight:700;cursor:pointer;margin-bottom:.6rem;">Simulate Payment Success</button>
+          <button type="button" id="rzpMockCancel" style="width:100%;padding:.65rem;background:#f3f4f6;color:#374151;border:none;border-radius:10px;font-weight:600;cursor:pointer;">Cancel</button>
+        </div>`;
+      document.body.appendChild(overlay);
+      document.getElementById('rzpMockOk').onclick = async () => {
+        try {
+          await verifyAndRedirect(pidMock, inst.razorpay_order_id, sigMock);
+        } catch (err) {
+          overlay.remove();
+          document.getElementById('clientErr').style.display = 'flex';
+          document.getElementById('clientErr').querySelector('span').textContent = err.message;
+        }
+      };
+      document.getElementById('rzpMockCancel').onclick = () => {
+        overlay.remove();
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Continue to Pay ' + TOTAL_DISPLAY + '</span>';
+        }
+      };
+      return;
+    }
+
+    const rzp = new Razorpay({
+      key: inst.key_id,
+      amount: inst.amount_paise,
+      currency: inst.currency || 'INR',
+      name: inst.name || 'KSR GURU JI',
+      description: inst.description || ('Order #' + ORDER_ID),
+      order_id: inst.razorpay_order_id,
+      handler: async function(response) {
+        try {
+          await verifyAndRedirect(response.razorpay_payment_id, response.razorpay_order_id, response.razorpay_signature);
+        } catch (err) {
+          document.getElementById('clientErr').style.display = 'flex';
+          document.getElementById('clientErr').querySelector('span').textContent = err.message;
+        }
+      },
+      modal: {
+        ondismiss: function() {
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Continue to Pay ' + TOTAL_DISPLAY + '</span>';
+          }
+        }
+      }
+    });
+    rzp.open();
+  } catch (err) {
+    document.getElementById('clientErr').style.display = 'flex';
+    document.getElementById('clientErr').querySelector('span').textContent = err.message || 'Unable to launch Razorpay.';
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fas fa-arrow-right"></i> <span>Continue to Pay ' + TOTAL_DISPLAY + '</span>';
+    }
+  }
+})();
 </script>
 </body>
 </html>

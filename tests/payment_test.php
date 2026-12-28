@@ -29,6 +29,7 @@ use KsrPay\PaymentStateMachine;
 use KsrPay\AuditLogger;
 use KsrPay\ReconciliationManager;
 use KsrPay\RefundManager;
+use KsrPay\PaymentMethodEvaluator;
 
 $testsTotal = 0;
 $testsPassed = 0;
@@ -332,6 +333,115 @@ runPayTest("SecurityManager::validateStatusToken validates bound IDs and rejects
     $expiredOk  = SecurityManager::validateStatusToken($expiredTok, 'KSRPAY_TEST_1', 42);
 
     return $validSame && !$wrongPid && !$wrongOrder && !$expiredOk;
+});
+
+echo "\n8. Testing PaymentMethodEvaluator & api/payment/methods.php real-time conditions...\n";
+
+runPayTest("PaymentMethodEvaluator enforces COD max limit, service type, pincode, guest, and maintenance", function() use ($pdo) {
+    $eval = new PaymentMethodEvaluator($pdo);
+
+    // Ensure COD is enabled in test DB
+    $codUnder = $eval->evaluateOne('cod', [
+        'amount_paise' => 50000, // ₹500
+        'currency'     => 'INR',
+        'user_id'      => 1,
+        'is_guest'     => false,
+        'service_type' => 'grocery',
+    ]);
+
+    // Over ₹2,000 default COD limit
+    $codOver = $eval->evaluateOne('cod', [
+        'amount_paise' => 250000, // ₹2,500
+        'currency'     => 'INR',
+        'user_id'      => 1,
+        'is_guest'     => false,
+        'service_type' => 'grocery',
+    ]);
+
+    // Doctor consultation requires prepaid
+    $codDoctor = $eval->evaluateOne('cod', [
+        'amount_paise' => 50000,
+        'currency'     => 'INR',
+        'user_id'      => 1,
+        'is_guest'     => false,
+        'service_type' => 'doctor_consultation',
+    ]);
+
+    // Unsupported currency
+    $badCurrency = $eval->evaluateOne('cod', [
+        'amount_paise' => 50000,
+        'currency'     => 'USD',
+        'user_id'      => 1,
+        'is_guest'     => false,
+    ]);
+
+    // Pincode not serviceable flag
+    $badPin = $eval->evaluateOne('cod', [
+        'amount_paise'    => 50000,
+        'currency'        => 'INR',
+        'user_id'         => 1,
+        'is_guest'        => false,
+        'cod_serviceable' => false,
+    ]);
+
+    return $codUnder['available'] === true
+        && $codOver['available'] === false && $codOver['reason_code'] === 'ABOVE_MAX_AMOUNT'
+        && $codDoctor['available'] === false && $codDoctor['reason_code'] === 'SERVICE_PREPAID_ONLY'
+        && $badCurrency['available'] === false && $badCurrency['reason_code'] === 'UNSUPPORTED_CURRENCY'
+        && $badPin['available'] === false && $badPin['reason_code'] === 'PINCODE_NOT_SERVICEABLE';
+});
+
+runPayTest("api/payment/methods.php executes cleanly and returns real-time JSON structure", function() {
+    $cmd = 'php ' . escapeshellarg(__DIR__ . '/../api/payment/methods.php');
+    $out = [];
+    $code = 0;
+    exec($cmd . ' 2>&1', $out, $code);
+    $raw = implode("\n", $out);
+    $json = json_decode($raw, true);
+
+    return $code === 0
+        && is_array($json)
+        && ($json['success'] ?? false) === true
+        && isset($json['methods']) && is_array($json['methods'])
+        && isset($json['context']) && is_array($json['context'])
+        && isset($json['health']) && is_array($json['health']);
+});
+
+runPayTest("Online methods (razorpay, card, netbanking) are seeded and evaluate gateway readiness dynamically", function() use ($pdo) {
+    require_once __DIR__ . '/../razorpay_helper.php';
+
+    $eval = new PaymentMethodEvaluator($pdo);
+    $all  = $eval->evaluateAll(['amount_paise' => 50000, 'currency' => 'INR', 'user_id' => 1, 'is_guest' => false]);
+    $byCode = [];
+    foreach ($all['methods'] as $m) {
+        $byCode[$m['code']] = $m;
+    }
+
+    $seeded = isset($byCode['razorpay'], $byCode['card'], $byCode['netbanking']);
+    if (!$seeded) {
+        return false;
+    }
+
+    // Temporarily configure test Razorpay keys in settings and verify evaluator switches to available + test mode
+    $prevRows = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('razorpay_key_id','razorpay_key_secret','razorpay_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
+
+    $up = $pdo->prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value, category) VALUES (?, ?, 'payment')");
+    $up->execute(['razorpay_key_id', 'rzp_test_unit123456']);
+    $up->execute(['razorpay_key_secret', 'secret_unit_123456']);
+    $up->execute(['razorpay_enabled', '1']);
+    RazorpayHelper::reset();
+
+    $eval2 = new PaymentMethodEvaluator($pdo);
+    $rzpOn = $eval2->evaluateOne('razorpay', ['amount_paise' => 50000, 'currency' => 'INR', 'user_id' => 1, 'is_guest' => false]);
+
+    // Restore previous settings
+    $pdo->exec("DELETE FROM settings WHERE setting_key IN ('razorpay_key_id','razorpay_key_secret','razorpay_enabled')");
+    foreach ($prevRows as $k => $v) {
+        $up->execute([$k, $v]);
+    }
+    RazorpayHelper::reset();
+
+    return $rzpOn['available'] === true && $rzpOn['gateway_mode'] === 'test' && $rzpOn['gateway_ready'] === true;
 });
 
 echo "\n====================================================================\n";

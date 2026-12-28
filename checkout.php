@@ -763,6 +763,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
                 'service_type'   => 'grocery',
                 'shipping_state' => 'standard',
             ]);
+            // evaluateOne() returns 'ready'/'status'; expose 'available' for callers
+            if (!isset($pmEval['available']) && isset($pmEval['ready'])) {
+                $pmEval['available'] = (bool)$pmEval['ready'];
+            }
             if (empty($pmEval['available'])) {
                 echo json_encode([
                     'success'     => false,
@@ -2821,6 +2825,11 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             if (!paymentGrid || !Array.isArray(methods)) return;
             const staticEvalCodes = new Set(['cod', 'upi', 'bank_transfer']);
             const activeDynamicCodes = new Set();
+            const iconDefaults = {
+                razorpay: { icon: 'fas fa-bolt', color: '#2563eb' },
+                card: { icon: 'fas fa-credit-card', color: '#4f46e5' },
+                netbanking: { icon: 'fas fa-university', color: '#0284c7' }
+            };
 
             methods.forEach(m => {
                 const code = String(m.code || '').toLowerCase();
@@ -2834,10 +2843,11 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     opt.dataset.method = code;
                     opt.dataset.evalCode = code;
                     opt.dataset.dynamicMethod = '1';
-                    const iconCls = m.icon ? `fas ${escapeHtml(m.icon)}` : 'fas fa-credit-card';
+                    const def = iconDefaults[code] || { icon: 'fas fa-credit-card', color: '#2563eb' };
+                    const iconCls = m.icon ? `fas ${escapeHtml(m.icon)}` : def.icon;
                     opt.innerHTML = `
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color:#2563eb;"><i class="${iconCls}"></i></div>
+                        <div class="icon-wrap" style="color:${def.color};"><i class="${iconCls}"></i></div>
                         <div class="payment-text">
                             <span class="label">${escapeHtml(m.label || code.toUpperCase())}</span>
                             <span class="sub-label">${escapeHtml(m.description || 'Online Payment')}</span>
@@ -3274,6 +3284,58 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 return;
             }
 
+            if (method === 'razorpay' || method === 'card' || method === 'netbanking') {
+                const gwMeta = {
+                    razorpay: {
+                        icon: 'fas fa-bolt',
+                        color: '#2563eb',
+                        title: 'Razorpay Checkout',
+                        blurb: 'Pay securely using UPI, Credit/Debit Cards, Netbanking, or Wallets via Razorpay.'
+                    },
+                    card: {
+                        icon: 'fas fa-credit-card',
+                        color: '#4f46e5',
+                        title: 'Credit / Debit Card',
+                        blurb: 'Visa, Mastercard, RuPay & Maestro cards processed securely via Razorpay.'
+                    },
+                    netbanking: {
+                        icon: 'fas fa-university',
+                        color: '#0284c7',
+                        title: 'Netbanking',
+                        blurb: 'Pay directly from 50+ Indian banks via Razorpay Netbanking.'
+                    }
+                }[method];
+
+                const modeBadge = liveEval && liveEval.gateway_mode === 'test'
+                    ? '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:0.72rem;font-weight:700;">Test / Sandbox Mode</span>'
+                    : (liveEval && liveEval.gateway_mode === 'live'
+                        ? '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-size:0.72rem;font-weight:700;">Live Gateway</span>'
+                        : '');
+
+                detailTitle.innerHTML = `<i class="${gwMeta.icon}" style="color: ${gwMeta.color};"></i> ${gwMeta.title}`;
+                detailContent.innerHTML = `
+                    <div class="pd-panel">
+                        <div class="pd-icon" style="color: ${gwMeta.color};">
+                            <i class="${gwMeta.icon}"></i>
+                        </div>
+                        <h4 style="margin: 4px 0 6px 0; font-size: 1.05rem; font-weight: 700; color: #0f172a;">
+                            ${gwMeta.title} ${modeBadge}
+                        </h4>
+                        <p class="pd-blurb">${gwMeta.blurb}</p>
+                        ${liveConditionHtml}
+                        ${amountStrip}
+                        <div class="pm-detail-alert pm-detail-alert--info" style="margin-top:8px;">
+                            <i class="fas fa-shield-alt" style="margin-top:2px;flex-shrink:0;"></i>
+                            <div>Click <strong>Place Order</strong> below to open the secure Razorpay payment modal.</div>
+                        </div>
+                        ${secureNote}
+                    </div>
+                `;
+                detailPanel.classList.add('active');
+                selectedPaymentName.textContent = gwMeta.title;
+                return;
+            }
+
             // UPI Methods configuration
             const meta = {
                 qr: {
@@ -3490,7 +3552,10 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 bhim: 'BHIM UPI',
                 amazonpay: 'Amazon Pay',
                 cod: 'Cash on Delivery',
-                bank_transfer: 'Bank Transfer (SBI)'
+                bank_transfer: 'Bank Transfer (SBI)',
+                razorpay: 'Razorpay Checkout',
+                card: 'Credit / Debit Card',
+                netbanking: 'Netbanking'
             };
             selectedPaymentName.textContent = nameMap[method] || method.toUpperCase();
         }
@@ -3527,6 +3592,15 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             if (selectedMethod === 'cod') {
                 btn.innerHTML = '<i class="fas fa-truck"></i> Place Order (Cash on Delivery)';
                 btn.classList.add('btn-cod');
+            } else if (selectedMethod === 'razorpay' || selectedMethod === 'card' || selectedMethod === 'netbanking') {
+                const labelMap = {
+                    razorpay: 'Razorpay',
+                    card: 'Card',
+                    netbanking: 'Netbanking'
+                };
+                btn.innerHTML = `<i class="fas fa-lock"></i> Place Order &amp; Pay via ${labelMap[selectedMethod] || 'Online'}`;
+            } else if (selectedMethod === 'bank_transfer') {
+                btn.innerHTML = '<i class="fas fa-university"></i> Place Order (Bank Transfer)';
             } else if (hasUtr) {
                 btn.innerHTML = '<i class="fas fa-check-double"></i> Confirm Order (Direct UPI UTR)';
                 btn.classList.add('btn-utr');
