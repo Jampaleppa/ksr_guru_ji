@@ -16,10 +16,10 @@ $isCod = (stripos($paymentMethod, 'Cash') !== false || stripos($paymentMethod, '
 
 $pdo = getAssistDB();
 
-// Fetch Doctor Info
+// Fetch Doctor Info (name + phone for WhatsApp notification)
 $doctor = null;
 try {
-    $stmt = $pdo->prepare("SELECT doctor_name FROM doctors WHERE id = ?");
+    $stmt = $pdo->prepare("SELECT d.doctor_name, u.phone AS doctor_phone FROM doctors d LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?");
     $stmt->execute([$docId]);
     $doctor = $stmt->fetch(PDO::FETCH_ASSOC);
 } catch (\Throwable $e) {}
@@ -73,6 +73,42 @@ try {
                 "📞 Support: 6362079192"
             );
         }
+    }
+
+    // Notify the doctor of the new booking (independent of patient mobile)
+    try {
+        $docMobile = !empty($doctor['doctor_phone']) ? trim((string)$doctor['doctor_phone']) : null;
+        $docWaMobile = $docMobile ? preg_replace('/\D+/', '', $docMobile) : '';
+        if ($docWaMobile !== '' && strlen($docWaMobile) === 10) {
+            $docWaMobile = '91' . $docWaMobile;
+        }
+        if ($docWaMobile !== '') {
+            $waFactoryPath = dirname(__DIR__, 2) . '/admin/inc/whatsapp/WhatsAppFactory.php';
+            if (file_exists($waFactoryPath)) {
+                if (!isset($wa)) {
+                    require_once $waFactoryPath;
+                    $wa = WhatsAppFactory::make($pdo);
+                }
+                $docName = $doctor['doctor_name'] ?? 'KSR Doctor';
+                $wa->sendMessage(
+                    $docWaMobile,
+                    "📥 *New Appointment Booked – KSR GURU JI*\n\n" .
+                    "Hello *{$docName},*\n" .
+                    "You have a new appointment booking.\n\n" .
+                    "🆔 *Appointment ID:* {$appointId}\n" .
+                    "👤 *Patient:* {$patientName}\n" .
+                    "📞 *Patient Mobile:* {$patientMobile}\n" .
+                    "🩺 *Consultation:* " . ucfirst($consultType) . "\n" .
+                    "📅 *Date:* {$appDate}\n" .
+                    "🕐 *Time:* {$appTime}\n" .
+                    "💳 *Payment:* " . ($isCod ? 'Pay on Visit / COD' : 'Paid via UPI (₹' . number_format($totalFee, 2) . ')') . "\n\n" .
+                    "📊 View all appointments: https://ksrgurujiupload.vercel.app/WhatsApp/telehealth/doctor-appointments.php\n" .
+                    "📞 Support: 6362079192"
+                );
+            }
+        }
+    } catch (Throwable $waEx2) {
+        error_log('[appointment-confirmation Doctor WhatsApp] ' . $waEx2->getMessage());
     }
 } catch (Throwable $waEx) {
     error_log('[appointment-confirmation WhatsApp] ' . $waEx->getMessage());
