@@ -3,7 +3,8 @@
 // AI Enterprise — ToolExecutor
 // Controlled tool execution with an explicit allow-list,
 // per-tool argument validation, timeouts, and audit logging.
-// Only tools on the allow-list may ever run.
+// Every state-changing tool is routed through CommerceGateway,
+// so the AI layer never modifies the marketplace directly.
 // ============================================================
 
 namespace App\AI;
@@ -23,6 +24,17 @@ class ToolExecutor
         'checkStoreHours',
     ];
 
+    /** Map tool -> (action, target) used when calling the CommerceGateway. */
+    private const TOOL_ROUTE = [
+        'lookupProduct'   => ['lookup',   'demo_marketplace'],
+        'lookupOrder'     => ['lookup',   'demo_marketplace'],
+        'lookupDoctor'    => ['lookup',   'demo_marketplace'],
+        'findMedicine'    => ['lookup',   'demo_marketplace'],
+        'checkStoreHours' => ['lookup',   'demo_marketplace'],
+        'bookAppointment' => ['reserve',  'demo_marketplace'],
+        'createTicket'    => ['reserve',  'demo_marketplace'],
+    ];
+
     /** Max execution seconds per tool call (boundary). */
     private const TOOL_TIMEOUT_SECONDS = 5;
 
@@ -30,20 +42,23 @@ class ToolExecutor
     private const MAX_TOOL_CALLS_PER_REQUEST = 3;
 
     private Database $db;
+    private CommerceGateway $gateway;
     private int $callsThisRequest = 0;
     private array $audit = [];
 
     public function __construct()
     {
-        $this->db = Database::getInstance();
+        $this->db     = Database::getInstance();
+        $this->gateway = new CommerceGateway();
     }
 
     /**
      * Execute an allowed tool by name with validated args.
+     * Every call passes through CommerceGateway.route().
      * Returns ['ok'=>true,'data'=>...] or ['ok'=>false,'error'=>...].
      * Throws nothing — every failure is a structured error result.
      */
-    public function execute(string $tool, array $args = []): array
+    public function execute(string $tool, array $args = [], string $agentName = 'GeneralAgent'): array
     {
         // Boundary 1: tool must be on the allow-list
         if (!in_array($tool, self::ALLOWED_TOOLS, true)) {
@@ -58,27 +73,34 @@ class ToolExecutor
         // Boundary 3: sanitize args — strip any query-operator keys
         $args = $this->sanitizeArgs($args);
 
+        [$action, $target] = self::TOOL_ROUTE[$tool];
+
+        // Boundary 4: route through the commerce gateway (staging boundary).
+        $gatewayResult = $this->gateway->route(
+            $agentName,
+            $tool,
+            $action,
+            $target,
+            $args,
+            fn() => $this->runTool($tool, $args),
+            []
+        );
+
         $this->callsThisRequest++;
-        $start = microtime(true);
 
-        try {
-            $data = match ($tool) {
-                'lookupProduct'   => $this->toolLookupProduct($args),
-                'lookupOrder'     => $this->toolLookupOrder($args),
-                'lookupDoctor'    => $this->toolLookupDoctor($args),
-                'bookAppointment' => $this->toolBookAppointment($args),
-                'findMedicine'    => $this->toolFindMedicine($args),
-                'createTicket'    => $this->toolCreateTicket($args),
-                'checkStoreHours' => $this->toolCheckStoreHours($args),
-            };
-
-            $elapsed = (microtime(true) - $start);
-            $this->audit[] = ['tool' => $tool, 'ok' => true, 'ms' => round($elapsed * 1000, 1)];
-            return $this->result(true, 'ok', $data);
-        } catch (\Throwable $e) {
-            $this->audit[] = ['tool' => $tool, 'ok' => false, 'error' => $e->getMessage()];
-            return $this->result(false, 'Tool execution failed: ' . $e->getMessage(), [], 'execution_error');
+        if (!$gatewayResult['ok']) {
+            $this->audit[] = ['tool' => $tool, 'ok' => false, 'error' => $gatewayResult['error'], 'auditId' => $gatewayResult['auditId']];
+            return $this->result(false, $gatewayResult['error'], [], 'gateway_rejected');
         }
+
+        $this->audit[] = [
+            'tool'     => $tool,
+            'ok'       => true,
+            'result'   => $gatewayResult['result'],
+            'auditId'  => $gatewayResult['auditId'],
+            'data'     => $gatewayResult['data'],
+        ];
+        return $this->result(true, $gatewayResult['result'], $gatewayResult['data'], 'ok');
     }
 
     /** Return the structured audit log for this request. */
@@ -88,8 +110,22 @@ class ToolExecutor
     }
 
     /* --------------------------------------------------------
-       Individual tool implementations (read-only except createTicket/bookAppointment)
+       Individual tool implementations (pure business logic,
+       never touches production directly — gateway guards it).
        -------------------------------------------------------- */
+
+    private function runTool(string $tool, array $args): array
+    {
+        return match ($tool) {
+            'lookupProduct'   => $this->toolLookupProduct($args),
+            'lookupOrder'     => $this->toolLookupOrder($args),
+            'lookupDoctor'    => $this->toolLookupDoctor($args),
+            'bookAppointment' => $this->toolBookAppointment($args),
+            'findMedicine'    => $this->toolFindMedicine($args),
+            'createTicket'    => $this->toolCreateTicket($args),
+            'checkStoreHours' => $this->toolCheckStoreHours($args),
+        };
+    }
 
     private function toolLookupProduct(array $args): array
     {
