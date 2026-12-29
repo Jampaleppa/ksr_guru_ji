@@ -10,6 +10,7 @@
 namespace App\AI;
 
 use App\Core\Database;
+use App\Services\PublicDirectoryService;
 
 class ToolExecutor
 {
@@ -22,6 +23,8 @@ class ToolExecutor
         'findMedicine',
         'createTicket',
         'checkStoreHours',
+        'search_public_directory',
+        'get_official_emergency_contacts',
     ];
 
     /** Map tool -> (action, target) used when calling the CommerceGateway. */
@@ -33,6 +36,8 @@ class ToolExecutor
         'checkStoreHours' => ['lookup',   'demo_marketplace'],
         'bookAppointment' => ['reserve',  'demo_marketplace'],
         'createTicket'    => ['reserve',  'demo_marketplace'],
+        'search_public_directory' => ['lookup', 'public_directory'],
+        'get_official_emergency_contacts' => ['lookup', 'public_directory'],
     ];
 
     /** Max execution seconds per tool call (boundary). */
@@ -124,6 +129,8 @@ class ToolExecutor
             'findMedicine'    => $this->toolFindMedicine($args),
             'createTicket'    => $this->toolCreateTicket($args),
             'checkStoreHours' => $this->toolCheckStoreHours($args),
+            'search_public_directory' => $this->toolSearchPublicDirectory($args),
+            'get_official_emergency_contacts' => $this->toolGetOfficialEmergencyContacts($args),
         };
     }
 
@@ -205,6 +212,30 @@ class ToolExecutor
     private function toolCheckStoreHours(array $args): array
     {
         return ['store' => 'KSR Guru Ji Family Essentials', 'hours' => '9:00 AM – 9:00 PM daily'];
+    }
+
+    private function toolSearchPublicDirectory(array $args): array
+    {
+        $q = trim((string) ($args['q'] ?? ''));
+        $category = $args['category'] ?? null;
+        $location = $args['location'] ?? null;
+
+        try {
+            $service = new PublicDirectoryService($this->db);
+            return $service->search($q, $category, $location);
+        } catch (\Throwable $e) {
+            return $this->result(false, $e->getMessage(), [], 'search_error');
+        }
+    }
+
+    private function toolGetOfficialEmergencyContacts(array $args): array
+    {
+        try {
+            $service = new PublicDirectoryService($this->db);
+            return $service->emergencyContacts();
+        } catch (\Throwable $e) {
+            return $this->result(false, $e->getMessage(), [], 'emergency_error');
+        }
     }
 
     /* --------------------------------------------------------

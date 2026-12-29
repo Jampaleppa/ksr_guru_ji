@@ -8,8 +8,11 @@
 namespace App\AI;
 
 use App\AI\Agents\CommerceAgent;
+use App\AI\Agents\EmergencyAgent;
 use App\AI\Agents\GeneralAgent;
 use App\AI\Agents\HealthAgent;
+use App\AI\Agents\OfficeAgent;
+use App\AI\Agents\StudentAgent;
 use App\AI\Agents\SupportAgent;
 
 class AgentRegistry
@@ -26,6 +29,9 @@ class AgentRegistry
         'Commerce' => ['kn', 'en'],
         'Health'   => ['kn', 'en'],
         'General'  => ['kn', 'en'],
+        'Student'  => ['kn', 'en'],
+        'Office'   => ['kn', 'en'],
+        'Emergency'=> ['kn', 'en'],
     ];
 
     public function __construct()
@@ -34,6 +40,9 @@ class AgentRegistry
         $this->register(new CommerceAgent());
         $this->register(new HealthAgent());
         $this->register(new GeneralAgent());
+        $this->register(new StudentAgent());
+        $this->register(new OfficeAgent());
+        $this->register(new EmergencyAgent());
     }
 
     public function register(Agent $agent): void

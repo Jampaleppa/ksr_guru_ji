@@ -68,39 +68,85 @@ class CommerceGateway
         string $action,
         string $target,
         array $request = [],
-        callable $handler = null,
+        ?callable $handler = null,
         array $context = []
     ): array {
         $auditId = null;
 
         if ($handler === null) {
-            return $this->fail($agentName, $toolName, $action, $target, $request, $context,
-                'No marketplace handler provided.', null, self::RESULT_REJECTED);
+            return $this->fail(
+                $agentName,
+                $toolName,
+                $action,
+                $target,
+                $request,
+                $context,
+                'No marketplace handler provided.',
+                null,
+                self::RESULT_REJECTED
+            );
         }
 
         // Boundary 0: gateway must be enabled via feature flag.
         if (!$this->flagEnabled('ai_commerce_gateway_enabled')) {
-            return $this->fail($agentName, $toolName, $action, $target, $request, $context,
-                'Commerce gateway is disabled (feature flag ai_commerce_gateway_enabled).', null, self::RESULT_REJECTED);
+            return $this->fail(
+                $agentName,
+                $toolName,
+                $action,
+                $target,
+                $request,
+                $context,
+                'Commerce gateway is disabled (feature flag ai_commerce_gateway_enabled).',
+                null,
+                self::RESULT_REJECTED
+            );
         }
 
         // Boundary 1: staging only — never production unless explicitly approved.
         if ($this->isProductionEnvironment()) {
-            return $this->fail($agentName, $toolName, $action, $target, $request, $context,
-                'Production marketplace calls are blocked by the gateway boundary.', null, self::RESULT_REJECTED, 'high');
+            return $this->fail(
+                $agentName,
+                $toolName,
+                $action,
+                $target,
+                $request,
+                $context,
+                'Production marketplace calls are blocked by the gateway boundary.',
+                null,
+                self::RESULT_REJECTED,
+                'high'
+            );
         }
 
         // Boundary 2: target must be allow-listed.
         if (!in_array($target, self::ALLOWED_TARGETS, true)) {
-            return $this->fail($agentName, $toolName, $action, $target, $request, $context,
-                "Target not allowed through gateway: $target", null, self::RESULT_REJECTED);
+            return $this->fail(
+                $agentName,
+                $toolName,
+                $action,
+                $target,
+                $request,
+                $context,
+                "Target not allowed through gateway: $target",
+                null,
+                self::RESULT_REJECTED
+            );
         }
 
         // Boundary 3: action must be recognised.
         $allowedActions = ['lookup', 'reserve', 'cancel', 'refund', 'sync'];
         if (!in_array($action, $allowedActions, true)) {
-            return $this->fail($agentName, $toolName, $action, $target, $request, $context,
-                "Action not allowed: $action", null, self::RESULT_REJECTED);
+            return $this->fail(
+                $agentName,
+                $toolName,
+                $action,
+                $target,
+                $request,
+                $context,
+                "Action not allowed: $action",
+                null,
+                self::RESULT_REJECTED
+            );
         }
 
         // Boundary 4: strip any secret-like keys from the request before auditing.
@@ -178,9 +224,25 @@ class CommerceGateway
     /** Drop any secret-like keys so they never reach the audit table. */
     private function sanitizeRequest(array $request): array
     {
-        $secretKeys = ['password', 'passwd', 'pwd', 'otp', 'token', 'secret', 'api_key',
-                       'apikey', 'access_token', 'refresh_token', 'card_number', 'cvv',
-                       'pin', 'bank_account', 'ifsc', 'upi_id', 'merchant_key'];
+        $secretKeys = [
+            'password',
+            'passwd',
+            'pwd',
+            'otp',
+            'token',
+            'secret',
+            'api_key',
+            'apikey',
+            'access_token',
+            'refresh_token',
+            'card_number',
+            'cvv',
+            'pin',
+            'bank_account',
+            'ifsc',
+            'upi_id',
+            'merchant_key'
+        ];
         $clean = [];
         foreach ($request as $k => $v) {
             $lk = strtolower((string) $k);
@@ -215,9 +277,14 @@ class CommerceGateway
     }
 
     /** Insert an immutable audit-intent row. Returns the new id. */
-    private function insertAudit(string $agentName, string $toolName, string $action, string $target,
-                                 array $request, string $riskLevel): int
-    {
+    private function insertAudit(
+        string $agentName,
+        string $toolName,
+        string $action,
+        string $target,
+        array $request,
+        string $riskLevel
+    ): int {
         $callId = bin2hex(random_bytes(16));
         $requiresApproval = $riskLevel !== 'low';
 
@@ -262,10 +329,18 @@ class CommerceGateway
     }
 
     /** Build a rejected/failure result and audit it. */
-    private function fail(string $agentName, string $toolName, string $action, string $target,
-                          array $request, array $context, string $error, ?int $auditId, string $result,
-                          string $riskLevel = 'medium'): array
-    {
+    private function fail(
+        string $agentName,
+        string $toolName,
+        string $action,
+        string $target,
+        array $request,
+        array $context,
+        string $error,
+        ?int $auditId,
+        string $result,
+        string $riskLevel = 'medium'
+    ): array {
         if ($auditId === null) {
             $auditId = $this->insertAudit($agentName, $toolName, $action, $target, $request, $riskLevel);
             $this->updateAudit($auditId, null, null, $result, $error);

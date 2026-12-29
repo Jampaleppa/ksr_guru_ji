@@ -111,13 +111,19 @@ class Router
     {
         $lower = mb_strtolower($message, 'UTF-8');
 
-        $support = ['ticket', 'issue', 'complaint', 'refund', 'ಬೆಂಬಲ', 'ทicket', 'ಪರಿಶோதನೆ'];
+        $support = ['ticket', 'issue', 'complaint', 'refund', 'ಬೆಂಬಲ', 'ಪರಿಶೋಧನೆ'];
         $commerce= ['product', 'price', 'buy', 'order', 'stock', 'ಉತ್ಪನ್ನ', 'ಬೆಲೆ', 'ಆರ್ಡರ್'];
         $health  = ['doctor', 'appointment', 'medicine', 'health', 'ವೈದ್ಯ', 'ಅಪಾಯ್ಮೆಂಟ್', 'ಔಷಧಿ', 'ಆರೋಗ್ಯ'];
+        $student = ['school', 'college', 'scholarship', 'exam', 'result', 'admission', 'fee', 'ಕಾಲೇಜು', 'ಶಾಲೆ', 'ಶಿಷ್ಯವೃತ್ತಿ', 'ಪರೀಕ್ಷೆ', 'ಪ್ರವೇಶ'];
+        $office  = ['office', 'tehsil', 'tahsildar', 'district', 'collector', 'panchayat', 'municipality', 'seva sindhu', 'ಕಚೇರಿ', 'ತಹಶೀಲ್ದಾರ', 'ಜಿಲ್ಲೆ'];
+        $emergency = ['emergency', 'police', 'fire', 'ambulance', '112', '1098', '181', '14567', '1930'];
 
+        if (self::any($lower, $emergency)) return 'Emergency';
         if (self::any($lower, $support)) return 'Support';
         if (self::any($lower, $commerce)) return 'Commerce';
         if (self::any($lower, $health))   return 'Health';
+        if (self::any($lower, $student))  return 'Student';
+        if (self::any($lower, $office))   return 'Office';
         return 'General';
     }
 

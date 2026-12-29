@@ -18,6 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 require_once __DIR__ . '/app/Database.php';
 require_once __DIR__ . '/app/ChatEngine.php';
 require_once __DIR__ . '/app/SearchEngine.php';
+require_once __DIR__ . '/app/Services/PublicDirectoryService.php';
 require_once __DIR__ . '/app/AI/LanguageDetector.php';
 require_once __DIR__ . '/app/AI/Agent.php';
 require_once __DIR__ . '/app/AI/AgentRegistry.php';
@@ -87,6 +88,39 @@ function logApiRequest(string $endpoint, int $responseCode, float $startTime): v
         );
     } catch (\Exception $e) {
         // Silently fail
+    }
+}
+
+// ── CSRF Verification ───────────────────────────────────────────
+function verifyCsrfToken(string $submitted): bool
+{
+    if ($submitted === '') {
+        return false;
+    }
+    $stored = $_SESSION['csrf_token'] ?? '';
+    return $stored !== '' && hash_equals($stored, $submitted);
+}
+
+// ── Admin Session Verification ──────────────────────────────────
+function isAdminSession(string $sessionId): bool
+{
+    if ($sessionId === '') {
+        return false;
+    }
+    try {
+        $db   = Database::getInstance();
+        $row  = $db->fetchOne(
+            "SELECT s.id
+               FROM admin_sessions s
+               JOIN admin_users u ON u.id = s.admin_id
+              WHERE s.session_id = ?
+                AND u.status = 'active'
+                AND (s.expires_at IS NULL OR s.expires_at > NOW())",
+            [$sessionId]
+        );
+        return $row !== false && $row !== null;
+    } catch (\Exception $e) {
+        return false;
     }
 }
 
@@ -559,14 +593,183 @@ try {
 
             try {
                 $executor = new \App\AI\ToolExecutor();
-                $result = $executor->execute($toolName, $args, [
-                    'token'       => $token,
-                    'ip_address'  => $_SERVER['REMOTE_ADDR'] ?? '',
-                    'user_agent'  => $_SERVER['HTTP_USER_AGENT'] ?? '',
-                ]);
+                $result = $executor->execute($toolName, $args);
                 $httpCode = ($result['code'] ?? 'ok') === 'ok' ? 200 : 400;
                 unset($result['status']);
                 jsonResponse($result, $httpCode);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 07: Search public directory (read-only, no auth) ──
+        case 'public-directory-search':
+            require_once __DIR__ . '/app/Services/PublicDirectoryService.php';
+            $q       = trim($_GET['q'] ?? '');
+            $category = $_GET['category'] ?? null;
+            $location = $_GET['location'] ?? null;
+            try {
+                $service = new PublicDirectoryService(Database::getInstance());
+                $result = $service->search($q === '' ? null : $q, $category, $location);
+                jsonResponse(['success' => true, 'data' => $result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 07: Official emergency contacts (always on, tel:112) ──
+        case 'emergency-contacts':
+            require_once __DIR__ . '/app/Services/PublicDirectoryService.php';
+            try {
+                $service = new PublicDirectoryService(Database::getInstance());
+                $result = $service->emergencyContacts();
+                jsonResponse(['success' => true, 'data' => $result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 07: Admin directory items review (admin session + CSRF) ──
+        case 'admin-directory-items':
+            require_once __DIR__ . '/app/Services/PublicDirectoryService.php';
+            $token = $_POST['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+            $csrf  = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+            if (empty($token)) {
+                jsonResponse(['success' => false, 'error' => 'session_token required'], 400);
+            }
+            if (!verifyCsrfToken($csrf)) {
+                jsonResponse(['success' => false, 'error' => 'CSRF token missing or invalid'], 403);
+            }
+            if (!isAdminSession($token)) {
+                jsonResponse(['success' => false, 'error' => 'Admin session required'], 403);
+            }
+            $statusFilter = $_POST['status'] ?? null;
+            try {
+                $service = new PublicDirectoryService(Database::getInstance());
+                $items   = $service->listItems($statusFilter);
+                jsonResponse(['success' => true, 'data' => $items]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 07: Admin set directory item status (review/verify/reject) ──
+        case 'admin-directory-set-status':
+            require_once __DIR__ . '/app/Services/PublicDirectoryService.php';
+            $token = $_POST['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+            $csrf  = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+            if (empty($token)) {
+                jsonResponse(['success' => false, 'error' => 'session_token required'], 400);
+            }
+            if (!verifyCsrfToken($csrf)) {
+                jsonResponse(['success' => false, 'error' => 'CSRF token missing or invalid'], 403);
+            }
+            if (!isAdminSession($token)) {
+                jsonResponse(['success' => false, 'error' => 'Admin session required'], 403);
+            }
+            $itemId = (int)($_POST['item_id'] ?? 0);
+            $status = $_POST['status'] ?? null;
+            if ($itemId <= 0 || !is_string($status)) {
+                jsonResponse(['success' => false, 'error' => 'item_id and status required'], 400);
+            }
+            try {
+                $service = new PublicDirectoryService(Database::getInstance());
+                $result = $service->reviewItem(
+                    $itemId,
+                    $status,
+                    $status === 'verified' ? date('Y-m-d', strtotime('+30 days')) : null,
+                    'Reviewed via admin panel',
+                    null, null, null,
+                    $_SESSION['admin_id'] ?? 0
+                );
+                if (!isset($result['ok']) || $result['ok'] !== true) {
+                    jsonResponse(['success' => false, 'error' => $result['error'] ?? 'review failed'], 400);
+                }
+                jsonResponse(['success' => true, 'data' => $result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 08: Healthcare directory search (read-only, no auth) ──
+        case 'healthcare-directory-search':
+            require_once __DIR__ . '/app/AI/HealthcareDirectoryService.php';
+            $q        = trim($_GET['q'] ?? '');
+            $category = $_GET['category'] ?? null;
+            $city     = $_GET['city'] ?? null;
+            try {
+                $service  = new HealthcareDirectoryService(Database::getInstance());
+                $result   = $service->search($q === '' ? null : $q, $category, $city);
+                jsonResponse(['success' => true, 'data' => $result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 08: Healthcare emergency contacts (always-on tel:112) ──
+        case 'healthcare-emergency-contacts':
+            require_once __DIR__ . '/app/AI/HealthcareDirectoryService.php';
+            try {
+                $service = new HealthcareDirectoryService(Database::getInstance());
+                $result  = $service->emergencyContacts();
+                jsonResponse(['success' => true, 'data' => $result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 08: Admin list healthcare items for review ──
+        case 'admin-healthcare-items':
+            require_once __DIR__ . '/app/AI/HealthcareDirectoryService.php';
+            $token = $_POST['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+            if (!isAdminSession($token)) {
+                jsonResponse(['success' => false, 'error' => 'Admin session required'], 403);
+            }
+            $statusFilter = $_POST['status'] ?? null;
+            try {
+                $service = new HealthcareDirectoryService(Database::getInstance());
+                $items   = $service->listItems($statusFilter);
+                jsonResponse(['success' => true, 'data' => $items]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 08: Admin set healthcare item status ──
+        case 'admin-healthcare-set-status':
+            require_once __DIR__ . '/app/AI/HealthcareDirectoryService.php';
+            $token  = $_POST['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+            $csrf   = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+            if (empty($token)) {
+                jsonResponse(['success' => false, 'error' => 'session_token required'], 400);
+            }
+            if (!verifyCsrfToken($csrf)) {
+                jsonResponse(['success' => false, 'error' => 'CSRF token missing or invalid'], 403);
+            }
+            if (!isAdminSession($token)) {
+                jsonResponse(['success' => false, 'error' => 'Admin session required'], 403);
+            }
+            $itemId = (int)($_POST['item_id'] ?? 0);
+            $status = $_POST['status'] ?? null;
+            if ($itemId <= 0 || !is_string($status)) {
+                jsonResponse(['success' => false, 'error' => 'item_id and status required'], 400);
+            }
+            try {
+                $service = new HealthcareDirectoryService(Database::getInstance());
+                $result  = $service->reviewItem(
+                    $itemId,
+                    $status,
+                    $status === 'verified' ? date('Y-m-d', strtotime('+30 days')) : null,
+                    'Reviewed via admin panel',
+                    $_POST['phone'] ?? null,
+                    $_POST['email'] ?? null,
+                    $_POST['destination_url'] ?? null,
+                    $_SESSION['admin_id'] ?? 0
+                );
+                if (!isset($result['ok']) || $result['ok'] !== true) {
+                    jsonResponse(['success' => false, 'error' => $result['error'] ?? 'review failed'], 400);
+                }
+                jsonResponse(['success' => true, 'data' => $result]);
             } catch (\Exception $e) {
                 jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
             }
