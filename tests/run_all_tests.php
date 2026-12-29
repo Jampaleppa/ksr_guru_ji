@@ -3,7 +3,7 @@
  * tests/run_all_tests.php
  * KSR GURU JI - Master Test Suite Runner
  *
- * Runs all 8 test suites across:
+ * Runs all 11 test suites across:
  *  1. tests/payment_pages_debug_test.php (Payment core, methods, checkout, API)
  *  2. tests/vegetables_fruits_test.php   (Daily market price, units, variants, +₹3 rule)
  *  3. tests/payment_test.php             (Payment logic, arithmetic, security)
@@ -12,6 +12,9 @@
  *  6. tests/security_test.php            (Credential isolation, token leak prevention)
  *  7. tests/hardening_features_test.php  (Checkout, inventory and B2B wholesale)
  *  8. tests/b2b_marketplace_test.php     (Shop onboarding, products and owner digests)
+ *  9. tests/stage8_healthcare.php        (Healthcare directory, emergency contacts, admin review)
+ *  10. tests/stage9_local_services.php   (Local services directory, consent, service requests)
+ *  11. tests/stage10_business_employment.php (Business & employment ecosystem)
  */
 
 declare(strict_types=1);
@@ -51,6 +54,18 @@ $suites = [
     [
         'name' => 'B2B Shop Marketplace & Owner Digest Suite',
         'file' => $testsDir . '/b2b_marketplace_test.php',
+    ],
+    [
+        'name' => 'Stage 8 Healthcare Directory Suite',
+        'file' => $testsDir . '/stage8_healthcare.php',
+    ],
+    [
+        'name' => 'Stage 9 Local Services Suite',
+        'file' => $testsDir . '/stage9_local_services.php',
+    ],
+    [
+        'name' => 'Stage 10 Business & Employment Suite',
+        'file' => $testsDir . '/stage10_business_employment.php',
     ],
 ];
 
