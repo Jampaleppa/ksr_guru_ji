@@ -67,6 +67,22 @@ $suites = [
         'name' => 'Stage 10 Business & Employment Suite',
         'file' => $testsDir . '/stage10_business_employment.php',
     ],
+    [
+        'name' => 'Stage 11 Business Operations Suite',
+        'file' => $testsDir . '/stage11_business_operations.php',
+    ],
+    [
+        'name' => 'Stage 12 Super Admin & Control Centre Suite',
+        'file' => $testsDir . '/stage12_super_admin.php',
+    ],
+    [
+        'name' => 'Stage 13 Intelligence & Automation Suite',
+        'file' => $testsDir . '/stage13_intelligence_automation.php',
+    ],
+    [
+        'name' => 'Stage 14 Customer Growth & Marketing Suite',
+        'file' => $testsDir . '/stage14_growth_marketing.php',
+    ],
 ];
 
 echo "====================================================================\n";
