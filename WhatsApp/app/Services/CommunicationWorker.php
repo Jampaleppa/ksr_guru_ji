@@ -24,12 +24,14 @@ class CommunicationWorker {
     protected $comm;
     protected $policy;
     protected $security;
+    protected $shopping;
 
     public function __construct($dbConnection = null) {
         $this->db     = $dbConnection;
         $this->comm   = new CommunicationModel($dbConnection);
         $this->policy = new CommunicationPolicyService($dbConnection);
         $this->security = new CommunicationWebhookSecurityService($dbConnection);
+        $this->shopping = new WhatsAppShoppingAgent($dbConnection);
     }
 
     // ------------------------------------------------------------------
@@ -96,6 +98,20 @@ class CommunicationWorker {
         if (!$inWindow && $optedOut) {
             $result['reason'] = 'outside service window and opted out';
             return $result;
+        }
+
+        // 6. Route explicit WhatsApp shopping commands to WhatsAppShoppingAgent
+        //    before the general AI chat agent. Customer-initiated responses only.
+        $body = $event['body'] ?? '';
+        if ($this->isShoppingCommand($body)) {
+            $reply = $this->shopping->handle($body, (string) ($event['from'] ?? $webhookId));
+            if ($reply !== null) {
+                $result['accepted'] = true;
+                $result['communication_id'] = $cid ?? null;
+                $result['reason'] = 'accepted';
+                $result['shopping_reply'] = $reply;
+                return $result;
+            }
         }
 
         // 5. Persist the inbound communication record
@@ -219,5 +235,21 @@ class CommunicationWorker {
         return $this->comm->updateStatus($communicationId, 'failed', [
             'error_code' => $errorCode,
         ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Shopping command recognition (Stage 6)
+    // ------------------------------------------------------------------
+
+    /** Whether an inbound body is an explicit WhatsApp shopping command. */
+    protected function isShoppingCommand(string $body): bool {
+        $first = strtok(strtolower(trim($body)), " \t");
+        if ($first === false) {
+            return false;
+        }
+        return in_array($first, [
+            'shop', 'help', 'search', 'add', 'cart', 'remove', 'clear', 'area', 'checkout', 'confirm',
+            'दुकान', 'मदद', 'खोज', 'जोड़', 'टोकरी', 'हटाएं', 'साफ', 'क्षेत्र', 'चेकआउट', 'पुष्टि',
+        ], true);
     }
 }

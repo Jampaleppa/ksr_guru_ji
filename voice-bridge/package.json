@@ -1,0 +1,15 @@
+{
+  "name": "@ksr-guru-ji/voice-bridge",
+  "version": "0.6.0",
+  "description": "Stage 6 Exotel AgentStream-to-OpenAI Realtime voice bridge (staging only)",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/audio.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "ws": "^8.17.1"
+  }
+}
