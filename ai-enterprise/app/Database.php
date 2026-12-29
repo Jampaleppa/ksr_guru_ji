@@ -116,6 +116,15 @@ class Database
                 status TEXT DEFAULT 'open',
                 created_at TEXT DEFAULT (datetime('now'))
             )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_agent_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message TEXT NOT NULL,
+                language TEXT DEFAULT 'en',
+                agent TEXT DEFAULT 'General',
+                escalated INTEGER DEFAULT 0,
+                tool_calls TEXT DEFAULT '[]',
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
         } catch (\Throwable $e) {
             error_log('AI SQLite bootstrap error: ' . $e->getMessage());
         }

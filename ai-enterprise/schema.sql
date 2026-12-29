@@ -114,6 +114,18 @@ CREATE TABLE IF NOT EXISTS `ai_support_tickets` (
   INDEX `idx_user_tickets` (`user_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `ai_agent_logs` (
+  `id`          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `message`     TEXT            NOT NULL,
+  `language`    VARCHAR(10)     NOT NULL DEFAULT 'en',
+  `agent`       VARCHAR(50)     NOT NULL DEFAULT 'General',
+  `escalated`   TINYINT(1)      NOT NULL DEFAULT 0,
+  `tool_calls`  JSON            NOT NULL DEFAULT (JSON_ARRAY()),
+  `created_at`  TIMESTAMP       DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_agent_created` (`agent`, `created_at`),
+  INDEX `idx_language` (`language`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `ai_ticket_messages` (
   `id`          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `ticket_id`   INT UNSIGNED    NOT NULL,

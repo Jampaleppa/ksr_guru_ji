@@ -18,10 +18,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 require_once __DIR__ . '/app/Database.php';
 require_once __DIR__ . '/app/ChatEngine.php';
 require_once __DIR__ . '/app/SearchEngine.php';
+require_once __DIR__ . '/app/AI/LanguageDetector.php';
+require_once __DIR__ . '/app/AI/Agent.php';
+require_once __DIR__ . '/app/AI/AgentRegistry.php';
+require_once __DIR__ . '/app/AI/ToolExecutor.php';
+require_once __DIR__ . '/app/AI/Router.php';
+require_once __DIR__ . '/app/AI/Agents/SupportAgent.php';
+require_once __DIR__ . '/app/AI/Agents/CommerceAgent.php';
+require_once __DIR__ . '/app/AI/Agents/HealthAgent.php';
+require_once __DIR__ . '/app/AI/Agents/GeneralAgent.php';
 
 use App\Core\Database;
 use App\AI\ChatEngine;
 use App\AI\SearchEngine;
+use App\AI\AgentRegistry;
+use App\AI\Router;
+use App\AI\ToolExecutor;
 
 // Start session
 if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
@@ -469,6 +481,94 @@ try {
                 }
             } else {
                 jsonResponse(['success' => false, 'error' => 'Invalid feedback'], 400);
+            }
+            break;
+
+        // ── List AI Agents (Stage 02) ──────────────────────────
+        case 'agents':
+            try {
+                $registry = new \App\AI\AgentRegistry();
+                $agents = [];
+                foreach ($registry->categories() as $category) {
+                    $agent = $registry->get($category);
+                    $agents[] = [
+                        'name'        => $agent->name(),
+                        'category'    => $category,
+                        'languages'   => $registry->languageChain($category),
+                        'tools'       => $registry->toolsFor($category),
+                    ];
+                }
+                jsonResponse([
+                    'success' => true,
+                    'agents'  => $agents,
+                    'count'   => count($agents),
+                ]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 02: Route a message (language → agent → tool → response/escalation) ──
+        case 'route':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonResponse(['success' => false, 'error' => 'POST method required'], 405);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: [];
+            $message = trim($input['message'] ?? '');
+            $token = $input['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+            $preferredLanguage = $input['language'] ?? null;
+            $forceTool = $input['tool'] ?? null;
+            $forceAgent = $input['agent'] ?? null;
+
+            if ($message === '') {
+                jsonResponse(['success' => false, 'error' => 'message is required'], 400);
+            }
+
+            try {
+                $router = new \App\AI\Router();
+                $result = $router->route(
+                    $message,
+                    $preferredLanguage,
+                    [
+                        'token'           => $token,
+                        'force_tool'      => $forceTool,
+                        'force_agent'     => $forceAgent,
+                        'user_agent'      => $_SERVER['HTTP_USER_AGENT'] ?? '',
+                        'ip_address'      => $_SERVER['REMOTE_ADDR'] ?? '',
+                    ]
+                );
+                jsonResponse(['success' => true, ...$result]);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
+            }
+            break;
+
+        // ── Stage 02: Execute an allowed tool directly ──
+        case 'tool':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                jsonResponse(['success' => false, 'error' => 'POST method required'], 405);
+            }
+            $input = json_decode(file_get_contents('php://input'), true) ?: [];
+            $toolName = $input['tool'] ?? '';
+            $args = $input['args'] ?? [];
+            $token = $input['session_token'] ?? $_SERVER['HTTP_X_SESSION_TOKEN'] ?? '';
+
+            if ($toolName === '') {
+                jsonResponse(['success' => false, 'error' => 'tool is required'], 400);
+            }
+
+            try {
+                $executor = new \App\AI\ToolExecutor();
+                $result = $executor->execute($toolName, $args, [
+                    'token'       => $token,
+                    'ip_address'  => $_SERVER['REMOTE_ADDR'] ?? '',
+                    'user_agent'  => $_SERVER['HTTP_USER_AGENT'] ?? '',
+                ]);
+                $httpCode = ($result['code'] ?? 'ok') === 'ok' ? 200 : 400;
+                unset($result['status']);
+                jsonResponse($result, $httpCode);
+            } catch (\Exception $e) {
+                jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
             }
             break;
 
