@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en+kn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Healthcare, Pharmacy &amp; Emergency Services Centre</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 0; color: #1a1a1a; background: #f7f9fb; }
+  header { background: #b91c1c; color: #fff; padding: 1rem 2rem; }
+  header h1 { margin: 0; font-size: 1.5rem; }
+  header p { margin: 0.25rem 0 0; font-size: 0.95rem; opacity: 0.95; }
+  .container { max-width: 1000px; margin: 0 auto; padding: 2rem; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 0.5rem; padding: 1.5rem; margin-bottom: 1rem; }
+  .card h2 { margin-top: 0; font-size: 1.25rem; color: #b91c1c; }
+  .card p { color: #475569; line-height: 1.6; }
+  .emergency-banner { background: #7f1d1d; color: #fff; border-radius: 0.5rem; padding: 1.5rem; margin-bottom: 1.5rem; text-align: center; }
+  .emergency-banner h2 { margin: 0 0 0.5rem; color: #fff; font-size: 1.5rem; }
+  .emergency-banner p { margin: 0; color: #fee2e2; font-size: 1.1rem; line-height: 1.6; }
+  .emergency-banner .number { font-size: 2rem; font-weight: bold; color: #fecaca; display: block; margin: 0.5rem 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; }
+  .tile { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 0.5rem; padding: 1rem; }
+  .tile h3 { margin: 0 0 0.5rem; font-size: 1rem; color: #0f172a; }
+  .tile p { margin: 0; font-size: 0.9rem; color: #475569; }
+  .badge { display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.45rem; border-radius: 0.25rem; background: #fecaca; color: #7f1d1d; margin-right: 0.5rem; }
+  .note { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 0.5rem; padding: 1rem; margin-top: 1.5rem; color: #92400e; font-size: 0.9rem; }
+  .note strong { color: #78350f; }
+  .lang { text-align: right; margin-top: -2.5rem; margin-bottom: 1rem; }
+  .lang a { color: #fff; text-decoration: underline; margin-left: 1rem; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1> Healthcare, Pharmacy &amp; Emergency Services Centre</h1>
+  <p>Provider capability review &bull; Pharmacy &amp; diagnostic navigation &bull; Consent-referenced referrals &bull; Emergency directory</p>
+  <div class="lang"><a href="#">English</a> &bull; <a href="#"> ಕನ್ನಡ</a></div>
+</header>
+
+<div class="emergency-banner">
+  <h2>Medical Emergency?</h2>
+  <p>Call <span class="number">112</span> — India Emergency Response Support System (Police, Fire, Ambulance). Works without a SIM card.</p>
+  <p>This platform does not dispatch ambulances, diagnose conditions, or dispense medicine.</p>
+</div>
+
+<div class="container">
+  <div class="card">
+    <h2><span class="badge">Provider review</span>Provider Capability Review</h2>
+    <p>Provider capabilities (pharmacy, diagnostic, hospital, clinic, emergency) are reviewed against current evidence and expire for re-review. Directory entries are not KSR endorsements or proof of clinical quality.</p>
+  </div>
+  <div class="card">
+    <h2><span class="badge">Referral</span>Consent-Referred Requests</h2>
+    <p>Referral requests use opaque references and explicit consent. Provider response and availability require human/provider confirmation. No medical history or patient contact data is stored.</p>
+  </div>
+  <div class="card">
+    <h2><span class="badge">Directory</span>Pharmacy &amp; Diagnostic Navigation</h2>
+    <p>Browse pharmacy and diagnostic directory entries by district and category. Contact providers directly — no booking guarantee or payment is handled here.</p>
+  </div>
+  <div class="card">
+    <h2><span class="badge">Emergency</span>Emergency Directory Review</h2>
+    <p>Emergency service entries with official URLs, jurisdictions, contact channels and review dates. Expired or unverified entries are not shown as current.</p>
+  </div>
+  <div class="card">
+    <h2><span class="badge">Bilingual</span>Kannada / English Navigation</h2>
+    <p>Service navigation is available in English and Kannada.</p>
+  </div>
+  <div class="note">
+    <strong>Staging preview only.</strong> This is a static development preview for Stage 22. All feature flags are disabled by default. No ambulance dispatch, pharmacy order/payment, medicine fulfilment, prescription handling, clinical decision support, or live third-party integration is implemented. Review and approval are required before any production use.
+  </div>
+</div>
+</body>
+</html>

@@ -335,7 +335,6 @@ if (!function_exists('e')) {
             </a>
             <?php endif; ?>
 
-
             <?php if ($adminCan('delivery')): ?>
             <a
                 href="delivery.php"
@@ -343,6 +342,57 @@ if (!function_exists('e')) {
                 <i class="fas fa-truck"></i>
                 <span>Delivery</span>
             </a>
+            <?php endif; ?>
+
+            <!-- Stage 17: Delivery, Logistics & Fleet -->
+            <?php if ($adminCan('delivery')):
+                $deliverySubPages = ['delivery_partners', 'delivery_assignments', 'delivery_status_events', 'proof_of_delivery', 'failed_deliveries', 'route_plans'];
+                $deliveryActive = in_array($currentPage, $deliverySubPages, true);
+            ?>
+            <div class="nav-submenu">
+<a href="#" class="nav-item nav-submenu-toggle <?= $deliveryActive ? 'active' : '' ?>">
+                    <i class="fas fa-route"></i>
+                    <span>Delivery & Logistics</span>
+                    <i class="fas fa-chevron-down submenu-icon"></i>
+                </a>
+<div class="nav-submenu-items" style="display: <?= $deliveryActive ? 'block' : 'none' ?>;">
+                        href="delivery_partners.php"
+                        class="nav-item submenu-item <?= sidebarActive('delivery_partners', $currentPage) ?>">
+                        <i class="fas fa-user-friends"></i>
+                        <span>Delivery Partners</span>
+                    </a>
+                    <a
+                        href="delivery_assignments.php"
+                        class="nav-item submenu-item <?= sidebarActive('delivery_assignments', $currentPage) ?>">
+                        <i class="fas fa-tasks"></i>
+                        <span>Assignments</span>
+                    </a>
+                    <a
+                        href="delivery_status_events.php"
+                        class="nav-item submenu-item <?= sidebarActive('delivery_status_events', $currentPage) ?>">
+                        <i class="fas fa-history"></i>
+                        <span>Status Events</span>
+                    </a>
+                    <a
+                        href="proof_of_delivery.php"
+                        class="nav-item submenu-item <?= sidebarActive('proof_of_delivery', $currentPage) ?>">
+                        <i class="fas fa-signature"></i>
+                        <span>Proof of Delivery</span>
+                    </a>
+                    <a
+                        href="failed_deliveries.php"
+                        class="nav-item submenu-item <?= sidebarActive('failed_deliveries', $currentPage) ?>">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <span>Failed Deliveries</span>
+                    </a>
+                    <a
+                        href="route_plans.php"
+                        class="nav-item submenu-item <?= sidebarActive('route_plans', $currentPage) ?>">
+                        <i class="fas fa-map-marked-alt"></i>
+                        <span>Route Plans</span>
+                    </a>
+                </div>
+            </div>
             <?php endif; ?>
 
 
@@ -436,13 +486,61 @@ if (!function_exists('e')) {
             <?php endif; ?>
 
 
-            <?php if ($adminCan('customers')): ?>
-            <a
-                href="customers.php"
-                class="nav-item <?= sidebarActive('customers', $currentPage) ?>">
-                <i class="fas fa-user-tag"></i>
-                <span>Customers</span>
-            </a>
+            <?php if ($adminCan('customers')):
+                $customerGrowthPages = ['loyalty_tiers', 'referral_campaigns', 'customer_segments', 'marketing_campaigns', 'customer_segment_members', 'referral_transactions'];
+                $customerGrowthActive = in_array($currentPage, $customerGrowthPages, true);
+            ?>
+<div class="nav-submenu">
+                <a href="#" class="nav-item nav-submenu-toggle <?= $customerGrowthActive ? 'active' : '' ?>">
+                    <i class="fas fa-user-tag"></i>
+                    <span>Customer Growth & Marketing</span>
+                    <i class="fas fa-chevron-down submenu-icon"></i>
+                </a>
+                <div class="nav-submenu-items" style="display: <?= $customerGrowthActive ? 'block' : 'none' ?>;">
+                    <a
+                        href="customers.php"
+                        class="nav-item submenu-item <?= sidebarActive('customers', $currentPage) ?>">
+                        <i class="fas fa-users"></i>
+                        <span>All Customers</span>
+                    </a>
+                    <a
+                        href="loyalty_tiers.php"
+                        class="nav-item submenu-item <?= sidebarActive('loyalty_tiers', $currentPage) ?>">
+                        <i class="fas fa-medal"></i>
+                        <span>Loyalty Tiers</span>
+                    </a>
+                    <a
+                        href="referral_campaigns.php"
+                        class="nav-item submenu-item <?= sidebarActive('referral_campaigns', $currentPage) ?>">
+                        <i class="fas fa-share-alt"></i>
+                        <span>Referral Campaigns</span>
+                    </a>
+                    <a
+                        href="customer_segments.php"
+                        class="nav-item submenu-item <?= sidebarActive('customer_segments', $currentPage) ?>">
+                        <i class="fas fa-layer-group"></i>
+                        <span>Customer Segments</span>
+                    </a>
+                    <a
+                        href="marketing_campaigns.php"
+                        class="nav-item submenu-item <?= sidebarActive('marketing_campaigns', $currentPage) ?>">
+                        <i class="fas fa-bullhorn"></i>
+                        <span>Marketing Campaigns</span>
+                    </a>
+                    <a
+                        href="customer_segment_members.php"
+                        class="nav-item submenu-item <?= sidebarActive('customer_segment_members', $currentPage) ?>">
+                        <i class="fas fa-user-friends"></i>
+                        <span>Segment Members</span>
+                    </a>
+                    <a
+                        href="referral_transactions.php"
+                        class="nav-item submenu-item <?= sidebarActive('referral_transactions', $currentPage) ?>">
+                        <i class="fas fa-exchange-alt"></i>
+                        <span>Referral Transactions</span>
+                    </a>
+                </div>
+            </div>
             <?php endif; ?>
 
             <?php if ($adminCan('account_deletions')): ?>
@@ -470,14 +568,59 @@ if (!function_exists('e')) {
             </a>
             <?php endif; ?>
 
+
+            <?php if ($adminCan('customers')): ?>
+                $supportSubPages = ['support_threads', 'support_messages', 'support_handoffs', 'support_feedback', 'channel_consents'];
+                $supportActive = in_array($currentPage, $supportSubPages, true);
+            ?>
+            <div class="nav-submenu">
+                <a href="#" class="nav-item nav-submenu-toggle <?= $supportActive ? 'active' : '' ?>">
+                    <i class="fas fa-comments"></i>
+                    <span>Support &amp; Omnichannel</span>
+                    <i class="fas fa-chevron-down submenu-icon"></i>
+                </a>
+                <div class="nav-submenu-items" style="display: <?= $supportActive ? 'block' : 'none' ?>;">
+                    <a
+                        href="support_threads.php"
+                        class="nav-item submenu-item <?= sidebarActive('support_threads', $currentPage) ?>">
+                        <i class="fas fa-comment-dots"></i>
+                        <span>Support Threads</span>
+                    </a>
+                    <a
+                        href="support_messages.php"
+                        class="nav-item submenu-item <?= sidebarActive('support_messages', $currentPage) ?>">
+                        <i class="fas fa-envelope"></i>
+                        <span>Support Messages</span>
+                    </a>
+                    <a
+                        href="support_handoffs.php"
+                        class="nav-item submenu-item <?= sidebarActive('support_handoffs', $currentPage) ?>">
+                        <i class="fas fa-exchange-alt"></i>
+                        <span>Handoffs</span>
+                    </a>
+                    <a
+                        href="support_feedback.php"
+                        class="nav-item submenu-item <?= sidebarActive('support_feedback', $currentPage) ?>">
+                        <i class="fas fa-star"></i>
+                        <span>Feedback</span>
+                    </a>
+                    <a
+                        href="channel_consents.php"
+                        class="nav-item submenu-item <?= sidebarActive('channel_consents', $currentPage) ?>">
+                        <i class="fas fa-shield-alt"></i>
+                        <span>Channel Consents</span>
+                    </a>
+                </div>
+            </div>
+            <?php endif; ?>
+
+
             <a
                 href="suggestions.php"
                 class="nav-item <?= sidebarActive('suggestions', $currentPage) ?>">
                 <i class="fas fa-lightbulb"></i>
                 <span>Product Suggestions</span>
             </a>
-
-
             <?php if ($adminCan('notification')): ?>
             <a
                 href="notification.php"
@@ -610,13 +753,27 @@ if (!function_exists('e')) {
             <?php endif; ?>
 
 
-            <?php if ($isSuperAdmin || $adminCan('security')): ?>
-            <a
-                href="security.php"
-                class="nav-item <?= sidebarActive('security', $currentPage) ?>">
-                <i class="fas fa-lock"></i>
-                <span>Security &amp; Audit</span>
-            </a>
+            <?php if ($isSuperAdmin || $adminCan('security')):
+                $secSubPages = ['security', 'api_clients', 'consent_log', 'data_deletion_requests', 'data_export_requests', 'security_alerts', 'security_policies'];
+                $secActive = in_array($currentPage, $secSubPages, true);
+            ?>
+            <div class="nav-submenu">
+                <a href="security.php" class="nav-item nav-submenu-toggle <?= $secActive ? 'active' : '' ?>">
+                    <i class="fas fa-lock"></i>
+                    <span>Security &amp; Audit</span>
+                    <i class="fas fa-chevron-down submenu-icon"></i>
+                </a>
+                <div class="nav-submenu-items" style="display: <?= $secActive ? 'block' : 'none' ?>;">
+                    <a href="security.php" class="nav-item submenu-item <?= sidebarActive('security', $currentPage) ?>">
+                        <i class="fas fa-shield-alt"></i>
+                        <span>Overview</span>
+                    </a>
+                    <a href="security_privacy.php" class="nav-item submenu-item <?= sidebarActive('security_privacy', $currentPage) ?>">
+                        <i class="fas fa-user-shield"></i>
+                        <span>Privacy &amp; Compliance</span>
+                    </a>
+                </div>
+            </div>
             <?php endif; ?>
 
 

@@ -97,6 +97,49 @@ if (!defined('ADMIN_PAGE_PERMISSION_MAP')) {
         'security'     => 'settings.view',
         'settings'     => 'settings.view',
         'maintenance'  => 'maintenance.view',
+// ---------------------------------------------------------
+        // Stage 14: Customer Growth & Marketing
+        // ---------------------------------------------------------
+        'referrals'           => 'customers.view',
+        'loyalty'             => 'customers.view',
+        'campaigns'           => 'customers.view',
+        'campaign_sends'      => 'customers.view',
+        'reviews'             => 'products.view',
+        'promotions'          => 'products.view',
+        'wishlists'           => 'customers.view',
+        'coupons'             => 'products.view',
+        'coupon_codes'        => 'products.view',
+        'cross_sell'          => 'products.view',
+        'price_alerts'        => 'customers.view',
+        'wallet'              => 'customers.view',
+        'wallet_transactions' => 'customers.view',
+        'loyalty_tiers'          => 'customers.view',
+        'referral_campaigns'     => 'customers.view',
+        'customer_segments'      => 'customers.view',
+        'marketing_campaigns'    => 'customers.view',
+        'customer_segment_members' => 'customers.view',
+        'referral_transactions'  => 'customers.view',
+        'integration_health' => 'settings.view',
+
+        // ---------------------------------------------------------
+        // Stage 16: Omnichannel Experience
+        // ---------------------------------------------------------
+        'support_threads'  => 'customers.view',
+        'support_messages' => 'customers.view',
+        'support_handoffs' => 'customers.view',
+        'support_feedback' => 'customers.view',
+        'channel_consents' => 'customers.view',
+
+        // ---------------------------------------------------------
+        // Stage 17: Delivery, Logistics & Fleet
+        // ---------------------------------------------------------
+        'delivery_partners'         => 'delivery.view',
+        'delivery_assignments'      => 'delivery.view',
+        'delivery_status_events'    => 'delivery.view',
+        'proof_of_delivery'         => 'delivery.view',
+        'cod_collection_ledger'     => 'payments.view',
+        'failed_deliveries'         => 'delivery.view',
+        'route_plans'               => 'delivery.view',
     ]);
 }
 
@@ -194,6 +237,160 @@ if (!defined('ADMIN_ACTION_OVERRIDES')) {
             'revoke'         => 'customers.edit',
             'under_review'   => 'customers.edit',
             'edit'           => 'customers.edit',
+        ],
+
+        // Stage 14: Customer Growth & Marketing
+        'referrals' => [
+            'approve' => 'customers.edit',
+            'reject'  => 'customers.edit',
+        ],
+        'loyalty' => [
+            'adjust_points' => 'customers.edit',
+            'create_tier'   => 'customers.create',
+        ],
+        'campaigns' => [
+            'create'   => 'customers.create',
+            'send'     => 'customers.create',
+            'pause'    => 'customers.edit',
+            'archive'  => 'customers.edit',
+        ],
+        'reviews' => [
+            'moderate' => 'products.edit',
+            'respond'  => 'products.edit',
+        ],
+        'promotions' => [
+            'create'   => 'products.create',
+            'activate' => 'products.edit',
+            'deactivate' => 'products.edit',
+        ],
+        'coupons' => [
+            'create'  => 'products.create',
+            'edit'    => 'products.edit',
+            'revoke'  => 'products.edit',
+        ],
+        'price_alerts' => [
+            'notify' => 'customers.create',
+        ],
+'wallet' => [
+            'credit'  => 'customers.edit',
+            'debit'   => 'customers.edit',
+            'refund'  => 'customers.edit',
+        ],
+
+        // Stage 14: Customer Growth & Marketing (new pages)
+        'loyalty_tiers' => [
+            'create' => 'customers.create',
+            'edit'   => 'customers.edit',
+            'delete' => 'customers.edit',
+        ],
+        'referral_campaigns' => [
+            'create'  => 'customers.create',
+            'edit'    => 'customers.edit',
+            'activate' => 'customers.edit',
+            'deactivate' => 'customers.edit',
+        ],
+        'customer_segments' => [
+            'create' => 'customers.create',
+            'edit'   => 'customers.edit',
+            'delete' => 'customers.edit',
+        ],
+        'marketing_campaigns' => [
+            'create' => 'customers.create',
+            'edit'   => 'customers.edit',
+            'send'   => 'customers.create',
+            'pause'  => 'customers.edit',
+            'archive' => 'customers.edit',
+        ],
+        'customer_segment_members' => [
+            'add'    => 'customers.create',
+            'remove' => 'customers.edit',
+        ],
+        'referral_transactions' => [
+            'create'  => 'customers.create',
+            'approve' => 'customers.edit',
+            'reject'  => 'customers.edit',
+        ],
+
+        // Stage 15: Security, Privacy & Reliability
+        'security_events' => [
+            'acknowledge' => 'security.edit',
+            'resolve'     => 'security.edit',
+        ],
+        'incidents' => [
+            'create'   => 'security.create',
+            'update'   => 'security.edit',
+            'resolve'  => 'security.edit',
+            'close'    => 'security.edit',
+        ],
+        'privacy_requests' => [
+            'process' => 'customers.edit',
+            'complete'=> 'customers.edit',
+            'reject'  => 'customers.edit',
+        ],
+        'access_reviews' => [
+            'start'   => 'admins.create',
+            'complete'=> 'admins.edit',
+            'revoke'  => 'admins.edit',
+        ],
+        'backup_runs' => [
+            'trigger' => 'maintenance.create',
+            'verify'  => 'maintenance.edit',
+        ],
+        'integration_health' => [
+            'recheck' => 'settings.edit',
+        ],
+
+        // Stage 16: Omnichannel Experience
+        'support_threads' => [
+            'assign'   => 'customers.edit',
+            'close'    => 'customers.edit',
+            'reopen'   => 'customers.edit',
+            'escalate' => 'customers.edit',
+        ],
+        'support_messages' => [
+            'send'     => 'customers.create',
+            'internal' => 'customers.edit',
+        ],
+        'support_handoffs' => [
+            'create' => 'customers.create',
+            'accept' => 'customers.edit',
+        ],
+        'channel_consents' => [
+            'update' => 'customers.edit',
+        ],
+
+        // Stage 17: Delivery, Logistics & Fleet
+        'delivery_partners' => [
+            'create'   => 'delivery.create',
+            'verify'   => 'delivery.approve',
+            'suspend'  => 'delivery.edit',
+            'reactivate' => 'delivery.edit',
+        ],
+        'delivery_assignments' => [
+            'assign'     => 'delivery.create',
+            'reassign'   => 'delivery.edit',
+            'cancel'     => 'delivery.edit',
+        ],
+        'delivery_status_events' => [
+            'record' => 'delivery.create',
+        ],
+        'proof_of_delivery' => [
+            'upload'   => 'delivery.create',
+            'verify'   => 'delivery.approve',
+        ],
+        'cod_collection_ledger' => [
+            'record'   => 'payments.create',
+            'reconcile'=> 'payments.approve',
+        ],
+        'failed_deliveries' => [
+            'record'     => 'delivery.create',
+            'resolve'    => 'delivery.edit',
+            'schedule_return' => 'delivery.edit',
+        ],
+        'route_plans' => [
+            'create' => 'delivery.create',
+            'update' => 'delivery.edit',
+            'deactivate' => 'delivery.edit',
         ],
     ]);
 }
@@ -338,6 +535,45 @@ if (!function_exists('admin_page_options')) {
             'settings'     => 'Settings',
             'maintenance'  => 'Maintenance',
             'medical_verification' => 'Medical Verification',
+
+            // Stage 14: Customer Growth & Marketing
+            'referrals'           => 'Referral Program',
+            'loyalty'             => 'Loyalty Program',
+            'campaigns'           => 'Marketing Campaigns',
+            'campaign_sends'      => 'Campaign Sends',
+            'reviews'             => 'Product Reviews',
+            'promotions'          => 'Promotions',
+            'wishlists'           => 'Wishlists',
+            'coupons'             => 'Coupons',
+            'coupon_codes'        => 'Coupon Codes',
+            'cross_sell'          => 'Cross-sell Rules',
+            'price_alerts'        => 'Price Alerts',
+            'wallet'              => 'Customer Wallet',
+            'wallet_transactions' => 'Wallet Transactions',
+
+            // Stage 15: Security, Privacy & Reliability
+            'security_events'    => 'Security Events',
+            'incidents'          => 'Incidents',
+            'privacy_requests'   => 'Privacy Requests',
+            'access_reviews'     => 'Access Reviews',
+            'backup_runs'        => 'Backup Runs',
+            'integration_health' => 'Integration Health',
+
+            // Stage 16: Omnichannel Experience
+            'support_threads'  => 'Support Threads',
+            'support_messages' => 'Support Messages',
+            'support_handoffs' => 'Support Handoffs',
+            'support_feedback' => 'Support Feedback',
+            'channel_consents' => 'Channel Consents',
+
+            // Stage 17: Delivery, Logistics & Fleet
+            'delivery_partners'         => 'Delivery Partners',
+            'delivery_assignments'      => 'Delivery Assignments',
+            'delivery_status_events'    => 'Delivery Status Events',
+            'proof_of_delivery'         => 'Proof of Delivery',
+            'cod_collection_ledger'     => 'COD Collection Ledger',
+            'failed_deliveries'         => 'Failed Deliveries',
+            'route_plans'               => 'Route Plans',
         ];
         return $labels[$page] ?? ucfirst(str_replace('_', ' ', $page));
     }
