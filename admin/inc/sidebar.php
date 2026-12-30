@@ -836,6 +836,63 @@ if (!function_exists('e')) {
                 <span>View Store</span>
             </a>
 
+            <!-- =================================================
+                 AI ENTERPRISE PLATFORM
+            ================================================== -->
+            <div class="nav-section">
+                <h4>AI ENTERPRISE PLATFORM</h4>
+
+                <?php if ($isSuperAdmin): ?>
+                <a
+                    href="../ai-enterprise/public/index.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise', $currentPage) ?>"
+                    target="_blank"
+                    rel="noopener noreferrer">
+                    <i class="fas fa-brain"></i>
+                    <span>AI Enterprise Platform</span>
+                </a>
+                <?php endif; ?>
+
+                <?php if ($isSuperAdmin): ?>
+                <a
+                    href="ai_enterprise_models.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_models', $currentPage) ?>">
+                    <i class="fas fa-cube"></i>
+                    <span>AI Models</span>
+                </a>
+                <a
+                    href="ai_enterprise_categories.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_categories', $currentPage) ?>">
+                    <i class="fas fa-tags"></i>
+                    <span>AI Categories</span>
+                </a>
+                <a
+                    href="ai_enterprise_agents.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_agents', $currentPage) ?>">
+                    <i class="fas fa-robot"></i>
+                    <span>AI Agents</span>
+                </a>
+                <a
+                    href="ai_enterprise_tools.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_tools', $currentPage) ?>">
+                    <i class="fas fa-tools"></i>
+                    <span>AI Tools</span>
+                </a>
+                <a
+                    href="ai_enterprise_usage.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_usage', $currentPage) ?>">
+                    <i class="fas fa-chart-bar"></i>
+                    <span>Usage Analytics</span>
+                </a>
+                <a
+                    href="ai_enterprise_settings.php"
+                    class="nav-item <?= sidebarActive('ai_enterprise_settings', $currentPage) ?>">
+                    <i class="fas fa-cog"></i>
+                    <span>AI Settings</span>
+                </a>
+                <?php endif; ?>
+            </div>
+
         </div>
 
     </nav>

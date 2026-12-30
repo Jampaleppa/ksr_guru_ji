@@ -135,11 +135,19 @@ if (!defined('ADMIN_PAGE_PERMISSION_MAP')) {
         // ---------------------------------------------------------
         'delivery_partners'         => 'delivery.view',
         'delivery_assignments'      => 'delivery.view',
-        'delivery_status_events'    => 'delivery.view',
-        'proof_of_delivery'         => 'delivery.view',
-        'cod_collection_ledger'     => 'payments.view',
         'failed_deliveries'         => 'delivery.view',
         'route_plans'               => 'delivery.view',
+
+        // ---------------------------------------------------------
+        // Stage 24: AI Enterprise Platform
+        // ---------------------------------------------------------
+        'ai_enterprise'            => 'settings.view',
+        'ai_enterprise_models'     => 'settings.view',
+        'ai_enterprise_categories' => 'settings.view',
+        'ai_enterprise_agents'     => 'settings.view',
+        'ai_enterprise_tools'      => 'settings.view',
+        'ai_enterprise_usage'      => 'settings.view',
+        'ai_enterprise_settings'   => 'settings.view',
     ]);
 }
 

@@ -236,6 +236,11 @@ header('Referrer-Policy: strict-origin-when-cross-origin');
     </div>
 
     <div class="card" style="margin-bottom: 24px;">
+        <h3>AI Enterprise Platform &middot; ಎಐ ಎಂಟರ್‌ಪ್ರೈಸ್ ಪ್ಲಾಟ್‌ಫಾರ್ಮ <span class="badge badge-approved">Integrated</span></h3>
+        <p>Multimodal Gemini AI for customer growth, marketing analytics, and bilingual support. Kannada + English. Chat, smart search, and analytics.</p>
+        <a href="/ai-enterprise/public/index.php" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:12px;padding:10px 20px;background:var(--primary);color:#fff;border-radius:6px;text-decoration:none;font-weight:600;">Open AI Enterprise Platform</a>
+    </div>
+    <div class="card" style="margin-bottom: 24px;">
         <h3>Campaign Funnel Analytics &middot; ಅಭಿಯಾನ ವಿಶ್ಲೇಷಣೆ (Funnel Tracking)</h3>
         <table>
             <thead>
