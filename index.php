@@ -399,6 +399,8 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <a href="/public/agriculture-centre.html" class="nav-link"><i class="fas fa-seedling"></i> Agriculture &amp; Rural Business</a>
                     <a href="/public/healthcare-emergency-centre.html" class="nav-link"><i class="fas fa-ambulance"></i> Healthcare &amp; Emergency</a>
                     <a href="/public/citizen-services-centre.html" class="nav-link"><i class="fas fa-user-shield"></i> Citizen Help &amp; Public Info</a>
+                    <!-- AI SHOWCASE Enterprise Platform -->
+                    <a href="/ai-enterprise/public/index.php" class="nav-link" style="color: var(--color-primary); font-weight:700;"><i class="fas fa-brain"></i> AI Enterprise Platform</a>
                 </div>
 
                 <!-- Header Actions (Visible on Mobile & Desktop) -->
@@ -739,6 +741,16 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     </div>
                 <?php endforeach; ?>
             </div>
+        </div>
+
+        <!-- AI SHOWCASE Enterprise Platform Card -->
+        <div class="rec-card" style="grid-column:1 / -1; background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:#fff; display:flex; align-items:center; justify-content:space-between; padding:1.5rem 2rem; border-radius:16px; margin-top:1.5rem; cursor:pointer;" onclick="location.href='/ai-enterprise/public/index.php';">
+            <div>
+                <div style="font-size:2.5rem; margin-bottom:0.5rem;"><i class="fas fa-brain"></i></div>
+                <h3 style="margin:0 0 0.4rem; font-size:1.4rem;">AI Enterprise Platform</h3>
+                <p style="margin:0; opacity:0.95; font-size:1rem;">Multimodal Gemini AI for students, office work, programming, business, and support. Kannada + English.</p>
+            </div>
+            <div style="font-size:1.2rem; font-weight:800;">Open →</div>
         </div>
     </section>
 
