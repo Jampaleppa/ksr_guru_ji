@@ -29,6 +29,19 @@ if (!function_exists('getDBConnection')) {
             return $pdo;
         }
 
+        if (getenv('USE_SQLITE') === '1' || getenv('KSR_USE_SQLITE') === '1') {
+            $sqliteDir = is_writable(__DIR__ . '/..') ? (__DIR__ . '/..') : sys_get_temp_dir();
+            $sqliteFile = $sqliteDir . '/ksr_local_database.sqlite';
+            $pdo = new PDO('sqlite:' . $sqliteFile, null, null, [
+                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT            => 10,
+            ]);
+            $pdo->exec('PRAGMA busy_timeout=10000;');
+            _bootstrapSQLiteSchema($pdo);
+            return $pdo;
+        }
+
         $dsn = 'mysql:host=' . DB_HOST . ';port=' . DB_PORT . ';dbname=' . DB_NAME . ';charset=' . DB_CHARSET;
         $options = [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
