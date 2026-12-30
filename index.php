@@ -395,6 +395,10 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <a href="/categories/parcels.php" class="nav-link"><i class="fas fa-box"></i> Parcel Delivery</a>
                     <a href="/WhatsApp/telehealth/index.php" class="nav-link" style="color: #059669; font-weight:700;"><i class="fas fa-stethoscope"></i> Doctor Assist</a>
                     <a href="/download-app.php" class="nav-link" style="color: var(--color-primary); font-weight:700;"><i class="fas fa-mobile-screen"></i> Download App</a>
+                    <!-- AI SHOWCASE Centres (Stages 21-23) -->
+                    <a href="/public/agriculture-centre.html" class="nav-link"><i class="fas fa-seedling"></i> Agriculture &amp; Rural Business</a>
+                    <a href="/public/healthcare-emergency-centre.html" class="nav-link"><i class="fas fa-ambulance"></i> Healthcare &amp; Emergency</a>
+                    <a href="/public/citizen-services-centre.html" class="nav-link"><i class="fas fa-user-shield"></i> Citizen Help &amp; Public Info</a>
                 </div>
 
                 <!-- Header Actions (Visible on Mobile & Desktop) -->
