@@ -3324,7 +3324,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     ${amountStrip}
                     ${merchantAccounts}
                     ${secureNote}
-                </div>
+                </div>`
             detailPanel.classList.add('active');
 
             const nameMap = {
@@ -5024,7 +5024,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                             userLocation.address = data.display_name;
                             document.getElementById('address').classList.remove('error');
                             document.getElementById('addressError').classList.remove('show');
-
+                        }
                     } catch (e) {}
                     btn.innerHTML = original;
                     btn.disabled = false;
