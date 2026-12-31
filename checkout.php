@@ -2286,6 +2286,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             setVal('city', addr.city || '');
             schedulePaymentMethodsRefresh(80);
             showToast('📍 Saved address filled.', 'success', 2000);
+        }
         function syncCouponBoxUI() {
             // Coupon feature removed
         }
