@@ -2197,6 +2197,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         //  DOM REFS
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         const paymentGrid = document.getElementById('paymentGrid');
+
         function getPaymentOptionElements() {
             return Array.from(document.querySelectorAll('#paymentGrid .payment-option'));
         }
@@ -2287,6 +2288,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             schedulePaymentMethodsRefresh(80);
             showToast('📍 Saved address filled.', 'success', 2000);
         }
+
         function syncCouponBoxUI() {
             // Coupon feature removed
         }
@@ -2619,33 +2621,63 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
         }
 
         function badgeForEvaluatedMethod(m) {
-            if (!m) return { text: 'Checking...', cls: 'pm-badge--available' };
+            if (!m) return {
+                text: 'Checking...',
+                cls: 'pm-badge--available'
+            };
             if (m.available) {
                 if (m.gateway_mode === 'test') {
-                    return { text: 'Test Mode', cls: 'pm-badge--test' };
+                    return {
+                        text: 'Test Mode',
+                        cls: 'pm-badge--test'
+                    };
                 }
-                return { text: 'Available', cls: 'pm-badge--available' };
+                return {
+                    text: 'Available',
+                    cls: 'pm-badge--available'
+                };
             }
             const rc = String(m.reason_code || '').toUpperCase();
             if (rc === 'MAINTENANCE' || rc === 'METHOD_MAINTENANCE' || rc === 'CUTOFF_WINDOW' || rc === 'METHOD_CUTOFF') {
-                return { text: 'Maintenance', cls: 'pm-badge--warning' };
+                return {
+                    text: 'Maintenance',
+                    cls: 'pm-badge--warning'
+                };
             }
             if (rc === 'GATEWAY_UNCONFIGURED') {
-                return { text: 'Gateway Offline', cls: 'pm-badge--unavailable' };
+                return {
+                    text: 'Gateway Offline',
+                    cls: 'pm-badge--unavailable'
+                };
             }
             if (rc === 'ABOVE_MAX_AMOUNT' || rc === 'BELOW_MIN_AMOUNT') {
-                return { text: 'Limit Exceeded', cls: 'pm-badge--warning' };
+                return {
+                    text: 'Limit Exceeded',
+                    cls: 'pm-badge--warning'
+                };
             }
             if (rc === 'PINCODE_BLOCKED' || rc === 'PINCODE_NOT_SERVICEABLE') {
-                return { text: 'Area Restricted', cls: 'pm-badge--warning' };
+                return {
+                    text: 'Area Restricted',
+                    cls: 'pm-badge--warning'
+                };
             }
             if (rc === 'LOGIN_REQUIRED') {
-                return { text: 'Login Required', cls: 'pm-badge--warning' };
+                return {
+                    text: 'Login Required',
+                    cls: 'pm-badge--warning'
+                };
             }
             if (rc === 'METHOD_DISABLED') {
-                return { text: 'Disabled', cls: 'pm-badge--unavailable' };
+                return {
+                    text: 'Disabled',
+                    cls: 'pm-badge--unavailable'
+                };
             }
-            return { text: 'Unavailable', cls: 'pm-badge--unavailable' };
+            return {
+                text: 'Unavailable',
+                cls: 'pm-badge--unavailable'
+            };
         }
 
         function syncExtraDynamicPaymentOptions(methods) {
@@ -2653,9 +2685,18 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             const staticEvalCodes = new Set(['cod', 'upi', 'bank_transfer', 'razorpay']);
             const activeDynamicCodes = new Set();
             const iconDefaults = {
-                razorpay: { icon: 'fas fa-bolt', color: '#2563eb' },
-                card: { icon: 'fas fa-credit-card', color: '#4f46e5' },
-                netbanking: { icon: 'fas fa-university', color: '#0284c7' }
+                razorpay: {
+                    icon: 'fas fa-bolt',
+                    color: '#2563eb'
+                },
+                card: {
+                    icon: 'fas fa-credit-card',
+                    color: '#4f46e5'
+                },
+                netbanking: {
+                    icon: 'fas fa-university',
+                    color: '#0284c7'
+                }
             };
 
             methods.forEach(m => {
@@ -2670,7 +2711,10 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     opt.dataset.method = code;
                     opt.dataset.evalCode = code;
                     opt.dataset.dynamicMethod = '1';
-                    const def = iconDefaults[code] || { icon: 'fas fa-credit-card', color: '#2563eb' };
+                    const def = iconDefaults[code] || {
+                        icon: 'fas fa-credit-card',
+                        color: '#2563eb'
+                    };
                     const iconCls = m.icon ? `fas ${escapeHtml(m.icon)}` : def.icon;
                     opt.innerHTML = `
                         <span class="check-mark"><i class="fas fa-check-circle"></i></span>
@@ -2750,7 +2794,11 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             const globalBannerText = document.getElementById('paymentGlobalBannerText');
             const availCount = liveHealth ? Number(liveHealth.available_count || 0) : methods.filter(m => m.available).length;
             const totalCount = liveHealth ? Number(liveHealth.total_count || methods.length) : methods.length;
-            const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const nowStr = new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
 
             if (liveHealth && (liveHealth.maintenance_mode || availCount === 0)) {
                 if (liveDot) liveDot.className = 'payment-live-dot is-offline';
@@ -2827,7 +2875,9 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         method: 'GET',
                         cache: 'no-store',
                         credentials: 'same-origin',
-                        headers: { 'Accept': 'application/json' }
+                        headers: {
+                            'Accept': 'application/json'
+                        }
                     });
                     if (!res.ok) continue;
                     const data = await res.json();
@@ -3095,13 +3145,13 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         title: 'Netbanking',
                         blurb: 'Pay directly from 50+ Indian banks via Razorpay Netbanking.'
                     }
-                }[method];
+                } [method];
 
-                const modeBadge = liveEval && liveEval.gateway_mode === 'test'
-                    ? '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:0.72rem;font-weight:700;">Test / Sandbox Mode</span>'
-                    : (liveEval && liveEval.gateway_mode === 'live'
-                        ? '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-size:0.72rem;font-weight:700;">Live Gateway</span>'
-                        : '');
+                const modeBadge = liveEval && liveEval.gateway_mode === 'test' ?
+                    '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:0.72rem;font-weight:700;">Test / Sandbox Mode</span>' :
+                    (liveEval && liveEval.gateway_mode === 'live' ?
+                        '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-size:0.72rem;font-weight:700;">Live Gateway</span>' :
+                        '');
 
                 detailTitle.innerHTML = `<i class="${gwMeta.icon}" style="color: ${gwMeta.color};"></i> ${gwMeta.title}`;
                 detailContent.innerHTML = `
@@ -4138,19 +4188,17 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             }
             if (code === 'quantity_exceeds_stock') {
                 const availQty = Number(u.available_quantity);
-                return availQty > 0 ?
-                    {
-                        label: `Only ${availQty} Left`,
-                        bg: '#fef3c7',
-                        fg: '#92400e',
-                        border: '#fcd34d'
-                    } :
-                    {
-                        label: 'Out of Stock',
-                        bg: '#fee2e2',
-                        fg: '#991b1b',
-                        border: '#fca5a5'
-                    };
+                return availQty > 0 ? {
+                    label: `Only ${availQty} Left`,
+                    bg: '#fef3c7',
+                    fg: '#92400e',
+                    border: '#fcd34d'
+                } : {
+                    label: 'Out of Stock',
+                    bg: '#fee2e2',
+                    fg: '#991b1b',
+                    border: '#fca5a5'
+                };
             }
             if (code === 'out_of_stock') {
                 return {
