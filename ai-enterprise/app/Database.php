@@ -105,17 +105,6 @@ class Database
                 search_count INTEGER DEFAULT 1,
                 updated_at TEXT DEFAULT (datetime('now'))
             )");
-            $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_support_tickets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticket_number TEXT NOT NULL UNIQUE,
-                user_id INTEGER DEFAULT NULL,
-                subject TEXT NOT NULL,
-                description TEXT NOT NULL,
-                category TEXT DEFAULT 'general',
-                priority TEXT DEFAULT 'medium',
-                status TEXT DEFAULT 'open',
-                created_at TEXT DEFAULT (datetime('now'))
-            )");
             $this->pdo->exec("CREATE TABLE IF NOT EXISTS ai_agent_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 message TEXT NOT NULL,
@@ -123,6 +112,51 @@ class Database
                 agent TEXT DEFAULT 'General',
                 escalated INTEGER DEFAULT 0,
                 tool_calls TEXT DEFAULT '[]',
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+
+// Stage 3: Commerce Gateway & Tool Executor tables
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS feature_flags (
+                name TEXT PRIMARY KEY,
+                is_enabled INTEGER DEFAULT 0,
+                description TEXT DEFAULT '',
+                scope TEXT DEFAULT 'staging_only',
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS commerce_gateway_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                gateway_call_id TEXT NOT NULL UNIQUE,
+                agent_name TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT NOT NULL,
+                environment TEXT NOT NULL DEFAULT 'staging',
+                request_payload TEXT NOT NULL,
+                response_payload TEXT DEFAULT NULL,
+                http_status INTEGER DEFAULT NULL,
+                result TEXT NOT NULL DEFAULT 'pending',
+                risk_level TEXT NOT NULL DEFAULT 'medium',
+                requires_approval INTEGER DEFAULT 1,
+                error_message TEXT DEFAULT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )");
+
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS tool_executor_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_name TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                params TEXT NOT NULL,
+                result TEXT NOT NULL,
+                execution_ms INTEGER NOT NULL,
+                created_at TEXT DEFAULT (datetime('now'))
+            )");
+
+            $this->pdo->exec("CREATE TABLE IF NOT EXISTS marketplace_allowlist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target TEXT NOT NULL UNIQUE,
+                actions TEXT NOT NULL,
+                is_active INTEGER DEFAULT 1,
                 created_at TEXT DEFAULT (datetime('now'))
             )");
         } catch (\Throwable $e) {

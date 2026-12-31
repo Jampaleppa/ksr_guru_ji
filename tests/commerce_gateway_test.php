@@ -36,9 +36,11 @@ function assertCondition(bool $cond, string $desc, ?string $detail = null): void
 }
 
 // Bootstrap (app lives outside web root in ai-enterprise/)
+require $baseDir . '/ai-enterprise/app/Database.php';
 require $baseDir . '/ai-enterprise/app/AI/ToolExecutor.php';
 require $baseDir . '/ai-enterprise/app/AI/CommerceGateway.php';
 
+use App\Core\Database;
 use App\AI\ToolExecutor;
 use App\AI\CommerceGateway;
 
@@ -47,18 +49,16 @@ use App\AI\CommerceGateway;
 // -------------------------------------------------------------------
 echo "1. CommerceGateway production boundary...\n";
 $gw = new CommerceGateway();
-// Reflection to reach the private production check.
-$prodCheck = new ReflectionMethod(CommerceGateway::class, 'isProductionEnvironment');
-$prodCheck->setAccessible(true);
+
+// Enable feature flag for testing
+$db = Database::getInstance();
+$db->execute("INSERT OR IGNORE INTO feature_flags (name, description, is_enabled, scope) VALUES ('ai_commerce_gateway_enabled', 'Allow AI agents to call the commerce gateway (staging only)', 1, 'staging_only')");
+$db->execute("UPDATE feature_flags SET is_enabled = 1 WHERE name = 'ai_commerce_gateway_enabled'");
 
 // Force env to production via putenv.
 putenv('APP_ENV=production');
-$productionBlocked = false;
-try {
-    $gw->route('TestAgent', 'lookupProduct', 'lookup', 'demo_marketplace', [], [], fn() => ['ok' => true]);
-} catch (\Throwable $e) {
-    $productionBlocked = strpos($e->getMessage(), 'Production marketplace calls are blocked') !== false;
-}
+$result = $gw->route('TestAgent', 'lookupProduct', 'lookup', 'demo_marketplace', [], fn() => ['ok' => true], []);
+$productionBlocked = $result['ok'] === false && $result['result'] === 'rejected';
 assertCondition($productionBlocked, 'Production marketplace calls are rejected');
 putenv('APP_ENV');
 
@@ -67,12 +67,8 @@ putenv('APP_ENV');
 // -------------------------------------------------------------------
 echo "\n2. CommerceGateway allow-list boundary...\n";
 putenv('APP_ENV=staging');
-$badTarget = false;
-try {
-    $gw->route('TestAgent', 'lookupProduct', 'lookup', 'production_marketplace', [], [], fn() => ['ok' => true]);
-} catch (\Throwable $e) {
-    $badTarget = strpos($e->getMessage(), 'Target not allowed through gateway') !== false;
-}
+$result = $gw->route('TestAgent', 'lookupProduct', 'lookup', 'production_marketplace', [], fn() => ['ok' => true], []);
+$badTarget = $result['ok'] === false && $result['result'] === 'rejected';
 assertCondition($badTarget, 'Non-allow-listed target is rejected');
 putenv('APP_ENV');
 
@@ -80,12 +76,8 @@ putenv('APP_ENV');
 // 3. CommerceGateway: allow-listed actions only
 // -------------------------------------------------------------------
 echo "\n3. CommerceGateway allow-list actions...\n";
-$badAction = false;
-try {
-    $gw->route('TestAgent', 'lookupProduct', 'destroy', 'demo_marketplace', [], [], fn() => ['ok' => true]);
-} catch (\Throwable $e) {
-    $badAction = strpos($e->getMessage(), 'Action not allowed') !== false;
-}
+$result = $gw->route('TestAgent', 'lookupProduct', 'destroy', 'demo_marketplace', [], fn() => ['ok' => true], []);
+$badAction = $result['ok'] === false && $result['result'] === 'rejected';
 assertCondition($badAction, 'Non-allow-listed action is rejected');
 
 // -------------------------------------------------------------------
@@ -94,7 +86,7 @@ assertCondition($badAction, 'Non-allow-listed action is rejected');
 echo "\n4. CommerceGateway secret sanitisation...\n";
 $secretLeaked = false;
 $cleanResult = $gw->route('TestAgent', 'lookupProduct', 'lookup', 'demo_marketplace',
-    ['password' => 'super-secret', 'query' => 'rice'], [], fn() => ['ok' => true]);
+    ['password' => 'super-secret', 'query' => 'rice'], fn() => ['ok' => true], []);
 assertCondition($cleanResult['ok'], 'Lookup still returns ok despite secret present');
 assertCondition(strpos(json_encode($cleanResult), 'super-secret') === false, 'Secret never echoed back');
 

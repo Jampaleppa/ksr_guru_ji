@@ -208,10 +208,12 @@ updateDailyMarketPrice((int)$firstItem['id'], (float)$firstItem['market_price'],
 // 7. Page Syntax & File Integrity
 // ------------------------------------------------------------
 echo "\n7. Testing Page Syntax & Compilation...\n";
-$catPageOutput = shell_exec("C:\\wamp64\\bin\\php\\php8.3.14\\php.exe -l categories/vegetables-fruits.php 2>&1");
+$phpPath = PHP_BINARY;
+$projectRoot = __DIR__ . '/..';
+$catPageOutput = shell_exec("cd \"{$projectRoot}\" && \"{$phpPath}\" -l categories/vegetables-fruits.php 2>&1");
 assertTest(str_contains((string)$catPageOutput, 'No syntax errors detected'), "categories/vegetables-fruits.php passes PHP lint");
 
-$adminPageOutput = shell_exec("C:\\wamp64\\bin\\php\\php8.3.14\\php.exe -l admin/daily_prices.php 2>&1");
+$adminPageOutput = shell_exec("cd \"{$projectRoot}\" && \"{$phpPath}\" -l admin/daily_prices.php 2>&1");
 assertTest(str_contains((string)$adminPageOutput, 'No syntax errors detected'), "admin/daily_prices.php passes PHP lint");
 
 echo "\n====================================================================\n";

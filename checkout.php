@@ -681,7 +681,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
         if (empty($address)) $errors[] = 'Address is required.';
         if (empty($city)) $errors[] = 'City is required.';
         if (empty($state)) $errors[] = 'State is required.';
-        if (empty($pincode) || !preg_match('/^[0-9]{5,6}$/', $pincode)) $errors[] = 'Valid PIN code is required.';
         if (empty($cartItems) || !is_array($cartItems)) $errors[] = 'Cart is empty.';
 
         if (!empty($errors)) {
@@ -1413,7 +1412,6 @@ $userName = $isLoggedIn ? ($_SESSION['user_name'] ?? '') : '';
 $userPhone = '';
 $userAddress = '';
 $userCity = '';
-$userPincode = '';
 $savedAddresses = [];
 $userRole = $_SESSION['user_role'] ?? ($_SESSION['role'] ?? 'user');
 $isAdmin = in_array($userRole, ['admin', 'super_admin']);
@@ -1436,10 +1434,9 @@ if ($isLoggedIn) {
                 if (!empty($def['phone']))     $userPhone = (string)$def['phone'];
                 $userAddress = (string)($def['address'] ?? '');
                 $userCity    = (string)($def['city'] ?? '');
-                $userPincode = (string)($def['pincode'] ?? '');
             }
-        } catch (Throwable $addrEx) {
-            // customer_addresses table may not exist yet before first address/migration
+        } catch (PDOException $e) {
+            // ignore
         }
     } catch (PDOException $e) {
         // ignore
@@ -1448,7 +1445,6 @@ if ($isLoggedIn) {
 
 $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 ?>
-<!DOCTYPE html>
 <html lang="en">
 
 <head>
@@ -1569,11 +1565,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         <input type="text" id="city" name="city" autocomplete="address-level2" aria-required="true" aria-describedby="cityError" placeholder="Mumbai" value="<?php echo htmlspecialchars($userCity); ?>" />
                         <div class="error-text" id="cityError">Please enter your city</div>
                     </div>
-                    <div class="form-group">
-                        <label for="pincode">Pincode <span class="required" aria-hidden="true">*</span></label>
-                        <input type="text" id="pincode" name="pincode" autocomplete="postal-code" aria-required="true" aria-describedby="pincodeError" placeholder="400001" maxlength="6" value="<?php echo htmlspecialchars($userPincode); ?>" />
-                        <div class="error-text" id="pincodeError">Enter a 6-digit pincode</div>
-                    </div>
+
                 </div>
 
                 <button id="locationBtn" class="location-btn"><i class="fas fa-location-dot"></i> Use my current location</button>
@@ -1618,84 +1610,11 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         <div class="icon-wrap" style="color:#0f7b3a;"><i class="fas fa-mobile-alt"></i></div>
                         <div class="payment-text">
                             <span class="label">Pay by UPI</span>
-                            <span class="sub-label">GPay, PhonePe, Paytm, BHIM &amp; QR</span>
+                            <span class="sub-label">QR Code, GPay, PhonePe, Paytm, BHIM, Amazon Pay</span>
                         </div>
                         <span class="pm-badge pm-badge--available">Checking...</span>
                         <span class="pm-reason"></span>
                     </div>
-
-                    <!-- Scan QR Code -->
-                    <div class="payment-option" data-method="qr" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color:#10b981;"><i class="fas fa-qrcode"></i></div>
-                        <div class="payment-text">
-                            <span class="label">Scan QR Code</span>
-                            <span class="sub-label">UPI QR Scanner</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
-                    <!-- Google Pay -->
-                    <div class="payment-option" data-method="gpay" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color: #4285f4;"><i class="fab fa-google-pay"></i></div>
-                        <div class="payment-text">
-                            <span class="label">Google Pay</span>
-                            <span class="sub-label">UPI</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
-                    <!-- PhonePe -->
-                    <div class="payment-option" data-method="phonepe" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color: #5f259f;"><i class="fas fa-mobile-alt"></i></div>
-                        <div class="payment-text">
-                            <span class="label">PhonePe</span>
-                            <span class="sub-label">UPI</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
-                    <!-- Paytm -->
-                    <div class="payment-option" data-method="paytm" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color: #00baf2;"><i class="fas fa-wallet"></i></div>
-                        <div class="payment-text">
-                            <span class="label">Paytm</span>
-                            <span class="sub-label">Wallet / UPI</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
-                    <!-- BHIM UPI -->
-                    <div class="payment-option" data-method="bhim" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color: #1a73e8;"><i class="fas fa-hand-holding-heart"></i></div>
-                        <div class="payment-text">
-                            <span class="label">BHIM UPI</span>
-                            <span class="sub-label">NPCI</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
-                    <!-- Amazon Pay -->
-                    <div class="payment-option" data-method="amazonpay" data-eval-code="upi">
-                        <span class="check-mark"><i class="fas fa-check-circle"></i></span>
-                        <div class="icon-wrap" style="color: #ff9900;"><i class="fab fa-amazon"></i></div>
-                        <div class="payment-text">
-                            <span class="label">Amazon Pay</span>
-                            <span class="sub-label">Wallet</span>
-                        </div>
-                        <span class="pm-badge pm-badge--available">Checking...</span>
-                        <span class="pm-reason"></span>
-                    </div>
-
 
                     <!-- Bank Transfer (NEFT / IMPS) -->
                     <div class="payment-option" data-method="bank_transfer" data-eval-code="bank_transfer">
@@ -1703,11 +1622,24 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                         <div class="icon-wrap" style="color: #0284c7;"><i class="fas fa-university"></i></div>
                         <div class="payment-text">
                             <span class="label">Bank Transfer</span>
-                            <span class="sub-label">SBI Direct (NEFT/IMPS) 🏦</span>
+                            <span class="sub-label">NEFT, IMPS, RTGS - 0% fee</span>
                         </div>
                         <span class="pm-badge pm-badge--available">Checking...</span>
                         <span class="pm-reason"></span>
                     </div>
+
+                    <!-- Razorpay: Card / Netbanking / UPI -->
+                    <div class="payment-option" data-method="razorpay" data-eval-code="razorpay" style="border-color:#2563eb; background:linear-gradient(135deg,#eff6ff,#ffffff);">
+                        <span class="check-mark"><i class="fas fa-check-circle" style="color:#2563eb;"></i></span>
+                        <div class="icon-wrap" style="color:#2563eb;"><i class="fas fa-bolt"></i></div>
+                        <div class="payment-text">
+                            <span class="label">Credit / Debit Card & Netbanking</span>
+                            <span class="sub-label">Visa, Mastercard, RuPay, Netbanking & more via Razorpay</span>
+                        </div>
+                        <span class="pm-badge pm-badge--available">Checking...</span>
+                        <span class="pm-reason"></span>
+                    </div>
+
                 </div>
 
                 <input type="hidden" id="orderAmount" value="0.00">
@@ -1865,22 +1797,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     <span class="value" id="deliveryChargeDisplay">₹15.00</span>
                 </div>
 
-                <!-- Coupon Code Box -->
-                <div id="checkoutCouponBox" style="margin:10px 0;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:0.76rem;">
-                        <span style="color:#64748b;font-weight:600;">Promo Code</span>
-                        <a href="/offers.php" target="_blank" style="color:#0f7b3a;font-weight:700;text-decoration:none;">View Offers →</a>
-                    </div>
-                    <div id="checkoutCouponFormRow" style="display:flex;gap:6px;align-items:center;">
-                        <input type="text" id="checkoutCouponInput" placeholder="Coupon code" style="flex:1;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:0.82rem;text-transform:uppercase;min-width:0;" />
-                        <button type="button" id="applyCouponBtn" onclick="applyCheckoutCoupon()" style="padding:8px 12px;background:#0f7b3a;color:#fff;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;white-space:nowrap;">Apply</button>
-                    </div>
-                    <div id="checkoutCouponAppliedRow" style="display:none;align-items:center;justify-content:space-between;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:7px 10px;font-size:0.82rem;color:#166534;">
-                        <span>🎟️ <strong id="checkoutCouponCodeText"></strong> <span id="checkoutCouponMsgText"></span></span>
-                        <button type="button" onclick="removeCheckoutCoupon()" style="background:none;border:none;color:#dc2626;font-weight:700;cursor:pointer;font-size:0.8rem;">✕ Remove</button>
-                    </div>
-                    <div id="checkoutCouponErrorText" style="display:none;color:#dc2626;font-size:0.78rem;margin-top:4px;"></div>
-                </div>
+
 
                 <div class="summary-row" id="discountSummaryRow" style="display:none;color:#0f7b3a;">
                     <span class="label">Coupon Discount</span>
@@ -2367,101 +2284,10 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             setVal('mobile', addr.phone || '');
             setVal('address', addr.address || '');
             setVal('city', addr.city || '');
-            setVal('pincode', addr.pincode || '');
             schedulePaymentMethodsRefresh(80);
             showToast('📍 Saved address filled.', 'success', 2000);
-        }
-
         function syncCouponBoxUI() {
-            const formRow = document.getElementById('checkoutCouponFormRow');
-            const appliedRow = document.getElementById('checkoutCouponAppliedRow');
-            const discRow = document.getElementById('discountSummaryRow');
-            const discDisplay = document.getElementById('discountDisplay');
-            const codeText = document.getElementById('checkoutCouponCodeText');
-            const msgText = document.getElementById('checkoutCouponMsgText');
-            const disc = getCouponDiscount();
-
-            if (appliedCoupon && appliedCoupon.code && disc > 0) {
-                if (formRow) formRow.style.display = 'none';
-                if (appliedRow) appliedRow.style.display = 'flex';
-                if (codeText) codeText.textContent = appliedCoupon.code;
-                if (msgText) msgText.textContent = appliedCoupon.message ? ('(' + appliedCoupon.message + ')') : '';
-                if (discRow) discRow.style.display = 'flex';
-                if (discDisplay) discDisplay.textContent = '– ' + formatINR(disc);
-            } else {
-                if (formRow) formRow.style.display = 'flex';
-                if (appliedRow) appliedRow.style.display = 'none';
-                if (discRow) discRow.style.display = 'none';
-            }
-        }
-
-        async function applyCheckoutCoupon() {
-            const inp = document.getElementById('checkoutCouponInput');
-            const errEl = document.getElementById('checkoutCouponErrorText');
-            const code = inp ? inp.value.trim().toUpperCase() : '';
-            if (errEl) {
-                errEl.style.display = 'none';
-                errEl.textContent = '';
-            }
-            if (!code) {
-                if (errEl) {
-                    errEl.textContent = 'Please enter a coupon code.';
-                    errEl.style.display = 'block';
-                }
-                return;
-            }
-            try {
-                const res = await fetch('/api/coupons/validate.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json'
-                    },
-                    credentials: 'same-origin',
-                    body: JSON.stringify({
-                        code,
-                        subtotal
-                    })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    appliedCoupon = {
-                        code: data.code || code,
-                        discount: parseFloat(data.discount || 0),
-                        message: data.message || ''
-                    };
-                    checkoutIdempotencyKey = generateIdempotencyKey();
-                    updateSummary();
-                    renderPaymentDetail(selectedMethod);
-                    showToast('🎟️ Coupon applied: ' + (data.message || code), 'success', 2500);
-                } else {
-                    if (errEl) {
-                        errEl.textContent = data.error || 'Invalid coupon.';
-                        errEl.style.display = 'block';
-                    }
-                }
-            } catch (e) {
-                if (errEl) {
-                    errEl.textContent = 'Could not validate coupon. Please try again.';
-                    errEl.style.display = 'block';
-                }
-            }
-        }
-
-        async function removeCheckoutCoupon() {
-            appliedCoupon = null;
-            checkoutIdempotencyKey = generateIdempotencyKey();
-            try {
-                await fetch('/api/coupons/remove.php', {
-                    method: 'POST',
-                    credentials: 'same-origin'
-                });
-            } catch (_) {}
-            const inp = document.getElementById('checkoutCouponInput');
-            if (inp) inp.value = '';
-            updateSummary();
-            renderPaymentDetail(selectedMethod);
-            showToast('Coupon removed.', 'info', 2000);
+            // Coupon feature removed
         }
 
         function escapeHtml(str) {
@@ -2823,7 +2649,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
 
         function syncExtraDynamicPaymentOptions(methods) {
             if (!paymentGrid || !Array.isArray(methods)) return;
-            const staticEvalCodes = new Set(['cod', 'upi', 'bank_transfer']);
+            const staticEvalCodes = new Set(['cod', 'upi', 'bank_transfer', 'razorpay']);
             const activeDynamicCodes = new Set();
             const iconDefaults = {
                 razorpay: { icon: 'fas fa-bolt', color: '#2563eb' },
@@ -2942,7 +2768,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             const currentEval = getEvaluatedMethod(selectedMethod);
             if (currentEval && !currentEval.available) {
                 const reasonMsg = currentEval.reason || `${selectedMethod.toUpperCase()} is currently unavailable.`;
-                const preferredOrder = ['upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bank_transfer', 'razorpay', 'cod'];
+                const preferredOrder = ['razorpay', 'upi', 'qr', 'gpay', 'phonepe', 'paytm', 'bank_transfer', 'cod'];
                 let nextOpt = null;
                 for (const pCode of preferredOrder) {
                     const cand = opts.find(o => o.dataset.method === pCode && !o.classList.contains('is-disabled'));
@@ -3022,35 +2848,6 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             paymentMethodsDebounceTimer = setTimeout(() => {
                 refreshPaymentMethods('debounced');
             }, delayMs);
-        }
-
-        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        //  MERCHANT UPI & SUGGESTIONS TOGGLE
-        // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        function toggleMerchantUpiDisplay(forceOpen = null) {
-            const panel = document.getElementById('merchantUpiPanel');
-            const chevron = document.getElementById('merchantUpiChevron');
-            const label = document.getElementById('merchantUpiToggleLabel');
-            if (!panel) return;
-            const willOpen = forceOpen !== null ? forceOpen : (panel.style.display === 'none' || panel.style.display === '');
-            panel.style.display = willOpen ? 'block' : 'none';
-            if (chevron) {
-                chevron.className = willOpen ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
-            }
-            if (label) {
-                label.textContent = willOpen ? 'Hide Merchant UPI IDs' : 'Merchant UPI IDs (Click to show)';
-            }
-        }
-
-        function toggleDesktopUpiQr() {
-            const wrap = document.getElementById('desktopUpiQrWrap');
-            const txt = document.getElementById('desktopQrToggleText');
-            if (!wrap) return;
-            const isHidden = wrap.style.display === 'none' || wrap.style.display === '';
-            wrap.style.display = isHidden ? 'flex' : 'none';
-            if (txt) {
-                txt.textContent = isHidden ? 'Hide UPI QR Code' : 'Or click to Scan UPI QR Code with Phone';
-            }
         }
 
         function toggleSuggestionBox() {
@@ -3168,34 +2965,27 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 </div>
             `;
 
-            // Collapsible Merchant UPI IDs (Hidden by default, shown on click)
+            // Merchant UPI IDs (Visible by default with easy copy buttons)
             const merchantAccounts = MERCHANT_UPI_ACCOUNTS.length ? `
-                <div style="margin: 12px 0 6px 0;">
-                    <button type="button" id="merchantUpiToggle" onclick="toggleMerchantUpiDisplay()" style="width: 100%; display: flex; align-items: center; justify-content: space-between; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; font-size: 0.82rem; font-weight: 700; color: #334155; cursor: pointer; transition: all 0.2s;">
-                        <span style="display: flex; align-items: center; gap: 8px;">
-                            <i class="fas fa-at" style="color: #0f7b3a;"></i>
-                            <span id="merchantUpiToggleLabel">Merchant UPI IDs (Click to show)</span>
-                        </span>
-                        <i class="fas fa-chevron-down" id="merchantUpiChevron" style="font-size: 0.75rem; color: #64748b;"></i>
-                    </button>
-                    <div id="merchantUpiPanel" style="display: none; padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-top: none; border-bottom-left-radius: 10px; border-bottom-right-radius: 10px;">
-                        <strong style="font-size: 0.8rem; color: #475569; display: block; margin-bottom: 8px;">Verified Merchant UPI Accounts</strong>
-                        <div style="display: grid; gap: 8px;">
-                            ${MERCHANT_UPI_ACCOUNTS.map(acc => `
-                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; padding: 7px 10px; border-radius: 8px; border: 1px solid #e2e8f0;">
-                                    <div>
-                                        <span style="font-size: 0.72rem; font-weight: 600; color: #0f7b3a; display: block;">${escapeHtml(acc.name)}</span>
-                                        <span style="overflow-wrap: anywhere; font-weight: 700; font-size: 0.86rem; color: #0f172a;">${escapeHtml(acc.id)}</span>
-                                    </div>
-                                    <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(acc.id)}'); showToast('Copied ${escapeHtml(acc.id)}', 'success');" title="Copy UPI ID" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border: 1px solid #bae6fd; border-radius: 6px; background: #f0f9ff; color: #0369a1; font-weight: 700; font-size: 0.74rem; cursor: pointer; white-space: nowrap;">
-                                        <i class="fas fa-copy" aria-hidden="true"></i> Copy
-                                    </button>
+                <div style="margin: 12px 0;">
+                    <div style="font-size: 0.8rem; font-weight: 700; color: #0f7b3a; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+                        <i class="fas fa-at"></i> Verified Merchant UPI Accounts
+                    </div>
+                    <div style="display: grid; gap: 8px;">
+                        ${MERCHANT_UPI_ACCOUNTS.map(acc => `
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; padding: 10px 12px; border-radius: 10px; border: 1px solid #d1fae5;">
+                                <div style="flex: 1; min-width: 0;">
+                                    <span style="font-size: 0.72rem; font-weight: 600; color: #0f7b3a; display: block;">${escapeHtml(acc.name)}</span>
+                                    <span style="overflow-wrap: anywhere; font-weight: 700; font-size: 0.9rem; color: #0f172a; font-family: 'SF Mono', 'Monospace', monospace;">${escapeHtml(acc.id)}</span>
                                 </div>
-                            `).join('')}
-                        </div>
-                        <div style="font-size: 0.75rem; line-height: 1.4; color: #64748b; margin-top: 8px;">
-                            For direct account transfer or scan QR code. Complete this order in Razorpay Checkout for automated verification.
-                        </div>
+                                <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(acc.id)}'); showToast('Copied ${escapeHtml(acc.id)}', 'success');" title="Copy UPI ID" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid #86efac; border-radius: 8px; background: #f0fdf4; color: #166534; font-weight: 700; font-size: 0.78rem; cursor: pointer; white-space: nowrap; transition: all 0.2s;" onmouseover="this.style.background='#dcfce7'" onmouseout="this.style.background='#f0fdf4'">
+                                    <i class="fas fa-copy" aria-hidden="true"></i> Copy
+                                </button>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div style="font-size: 0.78rem; line-height: 1.5; color: #64748b; margin-top: 10px; padding: 10px; background: #fefce8; border: 1px solid #fde68a; border-radius: 8px;">
+                        <i class="fas fa-info-circle" style="color: #f59e0b; margin-right: 6px;"></i> Use these UPI IDs for direct transfer or scan QR code. For automated verification, complete your order via Razorpay Checkout.
                     </div>
                 </div>
             ` : '';
@@ -3414,7 +3204,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             let appButtonHtml = '';
             if (!appDeepLink && !qrImageUrl) {
                 appButtonHtml = `
-                    <div style="margin: 12px 0; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:12px; font-size:0.84rem; color:#92400e;">
+                    <div style="margin: 12px 0; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:12px; font-size:0.84rem; color:#92400e; text-align: center;">
                         Direct merchant UPI is currently pending configuration. Please click <strong>Place Order</strong> to pay via Razorpay or select <strong>Cash on Delivery</strong>.
                     </div>
                 `;
@@ -3428,7 +3218,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 appButtonHtml = `
                     <div style="margin: 14px 0 10px 0;">
                         <div style="font-size: 0.8rem; font-weight: 700; color: #475569; margin-bottom: 8px; text-align: center;">
-                            Tap any UPI app to open directly (Android / iOS):
+                            Tap any UPI app to open directly:
                         </div>
                         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px;">
                             <a href="${gpayLink}" class="pay-intent-btn" style="display: flex; align-items: center; justify-content: center; gap: 7px; background: #4285f4; color: #fff; padding: 10px 12px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 0.82rem; box-shadow: 0 2px 6px rgba(66,133,244,0.25); text-align: center;">
@@ -3455,7 +3245,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                                 <div style="padding: 6px; background: #fff; border: 1.5px solid #0f7b3a; border-radius: 12px; box-shadow: 0 4px 12px rgba(15,123,58,0.12);">
                                     <img src="${qrImageUrl}" alt="Scan UPI QR" style="width: 150px; height: 150px; object-fit: contain; border-radius: 8px; display: block;" onerror="this.style.display='none';">
                                 </div>
-                                <div style="font-size: 0.74rem; color: #64748b; margin-top: 6px; font-weight: 600;">Scan with Google Pay, PhonePe, Paytm, or any UPI app</div>
+                                <div style="font-size: 0.74rem; color: #64748b; margin-top: 6px; font-weight: 600;">Scan with any UPI app</div>
                             </div>
                         </div>
                         <div style="font-size: 0.74rem; color: #64748b; text-align: center; margin-top: 8px;">
@@ -3494,24 +3284,19 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                 `;
             }
 
-            // Direct UPI / UTR Submission Card definition
+            // Direct UPI / UTR Submission Card definition - Simplified
             const utrBoxHtml = `
-                <div class="upi-utr-box" style="margin: 14px 0 2px 0; padding: 14px 16px; background: #f0fdf4; border: 1.5px dashed #22c55e; border-radius: 14px; text-align: left;">
-                    <div style="font-weight: 700; font-size: 0.88rem; color: #166534; display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                        <span><i class="fas fa-check-double" style="color: #16a34a; margin-right: 5px;"></i> Already paid via UPI / QR? Enter UTR below (0% fee)</span>
+                <div class="upi-utr-box" style="margin: 14px 0 2px 0; padding: 12px 16px; background: #f0fdf4; border: 1.5px dashed #22c55e; border-radius: 12px;">
+                    <div style="font-weight: 700; font-size: 0.88rem; color: #166534; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                        <span><i class="fas fa-check-double" style="color: #16a34a; margin-right: 5px;"></i> Already paid via UPI / QR? Enter UTR (0% fee)</span>
                         <span style="font-size: 0.68rem; background: #dcfce7; color: #15803d; font-weight: 700; padding: 2px 9px; border-radius: 12px; white-space:nowrap;">Direct UPI</span>
                     </div>
-                    <p style="font-size: 0.76rem; color: #166534; margin: 0 0 8px 0; line-height: 1.5;">
-                        Open your UPI app &rarr; go to <strong>Transaction History</strong> &rarr; find this payment &rarr; copy the
-                        <strong>12-digit UTR / UPI Ref No.</strong> and paste it here:
-                    </p>
                     <input type="text" id="upiUtrInput" maxlength="24"
-                        placeholder="e.g. 412345678901 &mdash; find in app Transaction History"
+                        placeholder="Enter 12-digit UTR / UPI Ref No. from transaction history"
                         style="width: 100%; box-sizing: border-box; padding: 9px 13px; border: 1.5px solid #86efac; border-radius: 9px; font-size: 0.88rem; font-weight: 700; font-family: monospace; letter-spacing: 0.5px; background: #fff; color: #0f172a;" />
-                    <div style="font-size: 0.72rem; color: #64748b; margin-top: 7px; display:flex; align-items:flex-start; gap:5px;">
+                    <div style="font-size: 0.72rem; color: #64748b; margin-top: 6px; display:flex; align-items:flex-start; gap:5px;">
                         <i class="fas fa-info-circle" style="color:#22c55e; margin-top:1px; flex-shrink:0;"></i>
-                        <span>Enter UTR to confirm your Direct UPI payment (0% fee). Our team will verify and approve your order.
-                        If you <strong>haven't paid yet</strong>, leave this empty and click <strong>Place Order</strong> to pay via Razorpay.</span>
+                        <span>Paste UTR from your UPI app's transaction history. Our team will verify and approve your order. If you haven't paid yet, leave empty and click <strong>Place Order</strong> for Razorpay checkout.</span>
                     </div>
                 </div>
             `;
@@ -3540,7 +3325,6 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     ${merchantAccounts}
                     ${secureNote}
                 </div>
-            `;
             detailPanel.classList.add('active');
 
             const nameMap = {
@@ -3641,11 +3425,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                     errorId: 'cityError',
                     test: val => val.trim().length >= 2
                 },
-                {
-                    id: 'pincode',
-                    errorId: 'pincodeError',
-                    test: val => /^\d{6}$/.test(val.trim())
-                }
+
             ];
 
             fields.forEach(f => {
@@ -5244,16 +5024,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
                             userLocation.address = data.display_name;
                             document.getElementById('address').classList.remove('error');
                             document.getElementById('addressError').classList.remove('show');
-                        }
-                        if (data.address && data.address.postcode) {
-                            const pc = String(data.address.postcode).replace(/\D/g, '').slice(0, 6);
-                            if (pc.length === 6) {
-                                document.getElementById('pincode').value = pc;
-                                document.getElementById('pincode').classList.remove('error');
-                                document.getElementById('pincodeError').classList.remove('show');
-                                schedulePaymentMethodsRefresh(80);
-                            }
-                        }
+
                     } catch (e) {}
                     btn.innerHTML = original;
                     btn.disabled = false;
@@ -5279,14 +5050,7 @@ $checkoutCoupon = $_SESSION['applied_coupon'] ?? null;
             });
         }
 
-        // Real-time refresh triggers: pincode, manual button, focus/visibility, periodic
-        const pincodeInputEl = document.getElementById('pincode');
-        if (pincodeInputEl) {
-            pincodeInputEl.addEventListener('input', () => schedulePaymentMethodsRefresh(350));
-            pincodeInputEl.addEventListener('change', () => schedulePaymentMethodsRefresh(80));
-            pincodeInputEl.addEventListener('blur', () => schedulePaymentMethodsRefresh(80));
-        }
-
+        // Real-time refresh triggers: manual button, focus/visibility, periodic
         const refreshMethodsBtn = document.getElementById('refreshPaymentMethodsBtn');
         if (refreshMethodsBtn) {
             refreshMethodsBtn.addEventListener('click', () => refreshPaymentMethods('manual'));

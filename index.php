@@ -267,15 +267,25 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
     <title>KSR GURU JI · ನಮ್ಮ ಅಂಗಡಿ</title>
     <meta name="description" content="KSR GURU JI – Everything Your Family Needs, Every Day. Groceries, medicines & more delivered in 45 minutes." />
 
-    <!-- ═══ PWA / WebToNative ═══ -->
+<!-- ═══ PWA / WebToNative ═══ -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#0f7b3a" />
     <meta name="mobile-web-app-capable" content="yes" />
 
-    <!-- Apple iOS (Safari / WebView) -->
+    <!-- Apple iOS (Safari / WebView) - Splash Screens & App Icons -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="KSR Guru Ji" />
+    <!-- iOS Splash Screens (full-screen app launch) -->
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 768px) and (device-height: 1024px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 834px) and (device-height: 1112px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2)">
+    <link rel="apple-touch-startup-image" href="/splash-screen.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2)">
     <!-- Favicon & Standard App Icons -->
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
@@ -527,11 +537,11 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
     ============================================================ -->
     <div class="container">
         <section class="quick-services">
-            <a href="delivery-info.php" class="service-item-link">
+            <a href="/b2b/marketplace.php" class="service-item-link">
                 <div class="service-item">
-                    <div class="icon">🚀</div>
-                    <h4>Free Delivery</h4>
-                    <p>On all orders above ₹499</p>
+                    <div class="icon">🏪</div>
+                    <h4>B2B & B2C</h4>
+                    <p>Wholesale & Retail Shopping Platform</p>
                 </div>
             </a>
             <a href="support.php?view=refund" class="service-item-link">
@@ -541,11 +551,11 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <p>No questions asked policy</p>
                 </div>
             </a>
-            <a href="pricing.php" class="service-item-link">
+            <a href="suggestion-box.php" class="service-item-link">
                 <div class="service-item">
-                    <div class="icon">💰</div>
-                    <h4>Best Prices</h4>
-                    <p>Guaranteed lower than market</p>
+                    <div class="icon">💡</div>
+                    <h4>Suggestions</h4>
+                    <p>Share your valuable ideas</p>
                 </div>
             </a>
             <a href="categories/vegetables-fruits.php" class="service-item-link">
@@ -555,11 +565,11 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                     <p>Sourced daily from farms</p>
                 </div>
             </a>
-            <a href="support.php" class="service-item-link">
+            <a href="/WhatsApp/telehealth/index.php" class="service-item-link">
                 <div class="service-item">
-                    <div class="icon">☎️</div>
-                    <h4>24/7 Support</h4>
-                    <p>Get instant chat assistance</p>
+                    <div class="icon">🩺</div>
+                    <h4>Doctor Assist</h4>
+                    <p>Get medical assistance and healthcare support</p>
                 </div>
             </a>
         </section>
@@ -2561,7 +2571,7 @@ $bestSellers = !empty($featuredFirst) ? array_slice(array_merge($featuredFirst, 
                 return;
             }
             var msg = encodeURIComponent('Hi KSR GURU JI! Please add ' + phone + ' to your daily deals list. Thank you!');
-            window.open('https://wa.me/918088584421?text=' + msg, '_blank');
+            window.open('https://wa.me/918762474406?text=' + msg, '_blank');
         }
     </script>
 

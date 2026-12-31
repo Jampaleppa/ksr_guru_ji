@@ -45,3 +45,4 @@ api/debug.php
 public/
 
 invoices/
+node_modules
